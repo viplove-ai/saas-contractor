@@ -17,9 +17,21 @@ public interface BoqProgressEntryRepository extends JpaRepository<BoqProgressEnt
      * {@code uq_boq_entry_dpr_item} (V9) is the backstop under a race; this is what turns a
      * second verification into a quiet no-op instead of a constraint violation.
      */
-    boolean existsByDprIdAndBoqItemId(UUID dprId, UUID boqItemId);
+    boolean existsByDprIdAndBoqItemIdAndDprRevisionAndReversesEntryIdIsNull(
+            UUID dprId, UUID boqItemId, int dprRevision);
 
     List<BoqProgressEntry> findByDprIdOrderByCreatedAt(UUID dprId);
+
+    /**
+     * The claims one signature of a report posted, withdrawals excluded. What a report sent
+     * back after that signature has to take out again — and, for the signature that currently
+     * stands, what the report says it put into the measurement book.
+     */
+    List<BoqProgressEntry> findByDprIdAndDprRevisionAndReversesEntryIdIsNullOrderByCreatedAt(
+            UUID dprId, int dprRevision);
+
+    /** Whether a claim has already been withdrawn; {@code uq_boq_entry_reversal} is the backstop. */
+    boolean existsByReversesEntryId(UUID reversesEntryId);
 
     /** The measurement book for one line, oldest first — a running bill reads downwards. */
     @Query("""

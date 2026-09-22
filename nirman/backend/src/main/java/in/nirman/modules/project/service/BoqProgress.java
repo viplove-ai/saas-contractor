@@ -40,15 +40,34 @@ public interface BoqProgress {
     /**
      * Posts a verified DPR's measured work to the measurement book.
      *
-     * <p><b>Idempotent per DPR and line.</b> The same rule as verifying attendance twice not
-     * paying the worker twice: a double click, a retried request or a re-verification must
-     * leave the contract claiming exactly what was measured. Enforced here by a check and by
-     * {@code uq_boq_entry_dpr_item} underneath it.</p>
+     * <p><b>Idempotent per DPR, line and signature.</b> The same rule as verifying attendance
+     * twice not paying the worker twice: a double click, a retried request or a re-verification
+     * must leave the contract claiming exactly what was measured. Enforced here by a check and
+     * by {@code uq_boq_entry_dpr_item} underneath it. {@code revision} is which signature of
+     * the report this is — a report sent back after it was signed and signed again claims
+     * under the next revision, its earlier claims having been withdrawn by
+     * {@link #withdrawFromDpr}.</p>
      *
      * <p>Carries no permission check of its own — the caller has already passed
      * {@code dpr:verify}, which the matrix grants to exactly the roles that hold
      * {@code boq:progress:record}. Requiring both would mean an engineer who may sign a DPR
      * cannot sign a DPR.</p>
      */
-    PostResult postFromDpr(UUID dprId, UUID siteId, LocalDate entryDate, List<Claim> claims);
+    PostResult postFromDpr(UUID dprId, UUID siteId, LocalDate entryDate, int revision,
+                           List<Claim> claims);
+
+    /**
+     * Takes a signed DPR's claims back out of the measurement book, because the report was
+     * sent back after the signature that posted them.
+     *
+     * <p>By rows, never by deletion: each claim of that revision gets a negative entry pointing
+     * at it, dated the same day, so the line's history keeps both and the month nets to what
+     * the report will claim when it is signed again. Idempotent per claim — a report sent back
+     * twice takes nothing out twice.</p>
+     *
+     * <p>No permission check, for the reason above: the caller passed {@code dpr:approve}.</p>
+     *
+     * @return how many claims were withdrawn
+     */
+    int withdrawFromDpr(UUID dprId, int revision, String reason);
 }

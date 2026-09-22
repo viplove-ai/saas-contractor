@@ -47,10 +47,27 @@ public class DailyProgressReport extends BaseEntity {
         SUBMITTED,
         /** Signed by the engineer. The quantities are claimed; the office has not seen it yet. */
         VERIFIED,
-        /** Sent back by the engineer. Editable again, and re-submittable. */
+        /**
+         * Sent back — by the engineer from his desk, or by the office after a signature.
+         * Editable again by both authors, and re-submittable.
+         */
         REJECTED,
-        /** Countersigned by the office. The end of the document. */
+        /**
+         * Countersigned by the office. The end of the document unless the office itself
+         * reopens it: see {@link DailyProgressReport#returnForCorrection}.
+         */
         APPROVED;
+
+        /**
+         * Whether the report carries a signature the office could send back.
+         *
+         * <p>The engineer's, or the engineer's and the office's own. A report still on the
+         * engineer's desk is his to return and not the office's; a draft has nothing on it to
+         * withdraw.</p>
+         */
+        public boolean isSigned() {
+            return this == VERIFIED || this == APPROVED;
+        }
 
         /** Draft and rejected reports are still the preparer's to change. */
         public boolean isEditable() {
@@ -279,6 +296,24 @@ public class DailyProgressReport extends BaseEntity {
     @Column(name = "rejection_reason")
     private String rejectionReason;
 
+    /**
+     * How many times the report has been sent back after a signature.
+     *
+     * <p>Each signature claims the measured lines under its own revision, and returning the
+     * report withdraws that revision's claims — which is what lets the corrected figure be
+     * claimed afresh instead of being skipped as already posted. The same count
+     * {@code expenses.revision} keeps for a re-opened bill, and for the same reason: what
+     * stands is what somebody signed again, and the number says how many times.</p>
+     */
+    @Column(name = "revision", nullable = false)
+    private int revision;
+
+    @Column(name = "returned_at")
+    private Instant returnedAt;
+
+    @Column(name = "returned_by")
+    private UUID returnedBy;
+
     @Column(name = "source", nullable = false, length = 15, updatable = false)
     private String source = "ONLINE";
 
@@ -368,6 +403,8 @@ public class DailyProgressReport extends BaseEntity {
         this.submittedAt = at;
         this.preparedBy = by == null ? this.preparedBy : by;
         this.rejectionReason = null;
+        this.returnedAt = null;
+        this.returnedBy = null;
     }
 
     public void verify(Instant at, UUID by) {
@@ -395,6 +432,34 @@ public class DailyProgressReport extends BaseEntity {
         this.verifiedAt = at;
         this.verifiedBy = by;
         this.rejectionReason = reason;
+        this.returnedAt = at;
+        this.returnedBy = by;
+    }
+
+    /**
+     * The office sending a signed report back for correction.
+     *
+     * <p>Both signatures come off. A report printed while it is back with the site must not
+     * draw the engineer's name under figures he is about to be asked to change, and the
+     * office's countersignature — if it had been given — is withdrawn by the office's own act.
+     * They are put back by the next {@link #verify} and {@link #approve}, by whoever gives
+     * them then.</p>
+     *
+     * <p>The revision moves here rather than at the re-signature, because the moment the
+     * claims of the old signature are withdrawn is the moment the report stops being that
+     * signature's. The caller withdraws them under the revision this method is about to
+     * leave behind, and then calls this.</p>
+     */
+    public void returnForCorrection(Instant at, UUID by, String reason) {
+        this.workflowStatus = Workflow.REJECTED;
+        this.rejectionReason = reason;
+        this.returnedAt = at;
+        this.returnedBy = by;
+        this.verifiedAt = null;
+        this.verifiedBy = null;
+        this.approvedAt = null;
+        this.approvedBy = null;
+        this.revision++;
     }
 
     /**
@@ -561,6 +626,18 @@ public class DailyProgressReport extends BaseEntity {
 
     public String getRejectionReason() {
         return rejectionReason;
+    }
+
+    public int getRevision() {
+        return revision;
+    }
+
+    public Instant getReturnedAt() {
+        return returnedAt;
+    }
+
+    public UUID getReturnedBy() {
+        return returnedBy;
     }
 
     public String getSource() {

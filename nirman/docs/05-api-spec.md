@@ -243,7 +243,7 @@ beside it and a `scopeComplete` flag saying whether the figure is the whole stor
 `GET|POST /dprs` (`?siteId&status&from&to`), `GET|PUT /dprs/{id}`,
 `GET /dprs/prefill?siteId&date` → labour, material, expense rollup for the day,
 `POST /dprs/{id}/submit`, `POST /dprs/{id}/verify`, `POST /dprs/{id}/approval`,
-`POST /dprs/{id}/photos`, `GET /dprs/{id}/pdf`,
+`POST /dprs/{id}/send-back`, `POST /dprs/{id}/photos`, `GET /dprs/{id}/pdf`,
 `GET /dprs/photos?projectId&siteId&from&to&page&size` → a project's gallery: every photograph
 on every live report of the project, newest day first and in report order within a day, each
 naming its report (`dprId`, `dprNumber`, `reportDate`, `workflowStatus`) and its site. Behind
@@ -260,6 +260,16 @@ delete the other.
 `POST /dprs/{id}/approval` is the office's final acceptance — `dpr:approve`, on a `VERIFIED`
 report, once. It claims nothing: the measured quantities reached the measurement book at
 `verify` and are untouched by it.
+
+`POST /dprs/{id}/send-back` `{reason}` is the office's other answer — `dpr:approve`, on a
+`VERIFIED` or an `APPROVED` report. The report goes back to `REJECTED` for both authors to
+correct and resubmit, `revision` is incremented, `returnedBy`/`returnedAt` name the return and
+`rejectionReason` carries why; `verifiedAt`, `verifiedBy`, `approvedAt` and `approvedBy` are
+cleared. Unlike the approval it **does** move the measurement book: every claim the signature
+posted is withdrawn by a negative entry against the same line, day and report (visible in the
+line's ledger with `reversesEntryId` set), and the next `verify` claims afresh under the new
+revision. A `SUBMITTED` report is refused here — it is still the engineer's to return through
+`verify` — and so is a draft, which has no signature to withdraw.
 
 The prefill is **derived on every call**, never cached: the exit criterion is that it matches
 the underlying records exactly, and a late correction, a rejection or a worker added to the

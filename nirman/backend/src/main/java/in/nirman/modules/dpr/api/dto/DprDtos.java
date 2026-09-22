@@ -270,6 +270,14 @@ public final class DprDtos {
     }
 
     /**
+     * Why the office is sending a signed report back, and it is not optional: the two people
+     * who have to correct it were not in the room when it was read.
+     */
+    public record ReturnDprRequest(
+            @NotBlank @Size(max = 2000) String reason) {
+    }
+
+    /**
      * Why a report is being deleted, and it is not optional.
      *
      * <p>The same rule a project's deletion follows: what is being removed carries a document
@@ -447,6 +455,15 @@ public final class DprDtos {
             String approvedByName,
             Instant approvedAt,
             String rejectionReason,
+            /** Who last sent it back — the engineer from his desk, or the office after a signature. */
+            UUID returnedBy,
+            String returnedByName,
+            Instant returnedAt,
+            /**
+             * How many times it was sent back after a signature. Each signature claims under
+             * its own revision; the one before was withdrawn from the measurement book.
+             */
+            int revision,
             Integer progressPosted,
             Long version,
             List<WorkItemResponse> workItems,

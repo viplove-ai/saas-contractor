@@ -9,6 +9,7 @@ import in.nirman.modules.dpr.api.dto.DprDtos.CreateDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.DprResponse;
 import in.nirman.modules.dpr.api.dto.DprDtos.MachineryInput;
 import in.nirman.modules.dpr.api.dto.DprDtos.PlantRateInput;
+import in.nirman.modules.dpr.api.dto.DprDtos.ReturnDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.SetPlantRatesRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.UpdateDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.VerifyDprRequest;
@@ -523,7 +524,7 @@ public class DprService {
 
         report.verify(now, by);
         BoqProgress.PostResult posted = boqProgress.postFromDpr(id, report.getSiteId(),
-                report.getReportDate(), claimsOf(id));
+                report.getReportDate(), report.getRevision(), claimsOf(id));
 
         audit.record(ENTITY_TYPE, id, "VERIFY", null,
                 Map.of("dprNumber", report.getDprNumber(), "progressPosted", posted.posted(),
@@ -567,6 +568,58 @@ public class DprService {
         report.approve(Instant.now(), currentUser.currentUserIdOrNull());
         audit.record(ENTITY_TYPE, id, "APPROVE", null,
                 Map.of("dprNumber", report.getDprNumber()), null);
+        return responses.toResponse(report);
+    }
+
+    /**
+     * The office sending a signed report back for correction, before or after its own approval.
+     *
+     * <p>Until this existed the engineer's signature closed the document: a report the office
+     * read a week later and found wrong — the wrong day's weather, a quantity the tape did not
+     * agree with — could only be argued about, because nothing could reopen it. Now it goes
+     * back to the site as a report the engineer returned does: editable by both authors,
+     * resubmittable, and then signed again. {@code revision} counts how many times, exactly as
+     * a re-opened expense counts.</p>
+     *
+     * <p><b>The claims come out with it.</b> The signature is what put the measured quantities
+     * into the measurement book, so withdrawing the signature withdraws them — by negative
+     * rows against the same report and day, never by deletion, so the line's history reads as
+     * what happened. Without that the corrected report would either double-claim on its second
+     * signature or, worse, be skipped as already posted and never claim the corrected figure.
+     * The next signature posts under the next revision.</p>
+     *
+     * <p><b>Both signatures come off.</b> A report printed while it is back with the site must
+     * not draw the engineer's name under figures he is about to be asked to change.</p>
+     *
+     * <p><b>No new permission.</b> This is {@code dpr:approve}: deciding that a signed document
+     * is accepted and deciding instead that it needs correcting are one question, answered by
+     * one person. The engineer is deliberately not given it — he sends back what is still on
+     * his desk through {@link #decide}, and a report he has signed is no longer his to open.</p>
+     */
+    @PreAuthorize("hasAuthority('dpr:approve')")
+    public DprResponse sendBack(UUID id, ReturnDprRequest request) {
+        DailyProgressReport report = require(id);
+        siteAccessGuard.assertCanAccess(report.getSiteId());
+        Workflow status = report.getWorkflowStatus();
+        if (!status.isSigned()) {
+            throw new BusinessException("dpr.not-returnable",
+                    "Report " + report.getDprNumber() + " is " + status.name().toLowerCase()
+                            + (status == Workflow.SUBMITTED
+                            ? ", so it is still with the engineer. He sends it back from the "
+                                    + "verification screen; the office sends back what has been "
+                                    + "signed."
+                            : ", so it carries no signature to withdraw. There is nothing to "
+                                    + "send back."));
+        }
+
+        int withdrawn = boqProgress.withdrawFromDpr(id, report.getRevision(), request.reason());
+        report.returnForCorrection(Instant.now(), currentUser.currentUserIdOrNull(),
+                request.reason());
+
+        audit.record(ENTITY_TYPE, id, "RETURN",
+                Map.of("workflowStatus", status.name()),
+                Map.of("dprNumber", report.getDprNumber(), "revision", report.getRevision(),
+                        "claimsWithdrawn", withdrawn), request.reason());
         return responses.toResponse(report);
     }
 

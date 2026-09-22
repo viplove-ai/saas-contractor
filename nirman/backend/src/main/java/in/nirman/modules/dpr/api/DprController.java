@@ -7,6 +7,7 @@ import in.nirman.modules.dpr.api.dto.DprDtos.CreateDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.DeleteDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.DprPrefill;
 import in.nirman.modules.dpr.api.dto.DprDtos.DprResponse;
+import in.nirman.modules.dpr.api.dto.DprDtos.ReturnDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.UpdateDprRequest;
 import in.nirman.modules.dpr.api.dto.DprDtos.VerifyDprRequest;
 import in.nirman.modules.dpr.domain.DailyProgressReport;
@@ -144,6 +145,19 @@ public class DprController {
                     + "figures already count, and it needs dpr:approve rather than dpr:verify.")
     public DprResponse approve(@PathVariable UUID id) {
         return dprs.approve(id);
+    }
+
+    @PostMapping("/{id}/send-back")
+    @Operation(summary = "The office sends a signed report back for correction",
+            description = "Before or after the office's own approval. The report goes back to "
+                    + "REJECTED for both authors to correct and resubmit, both signatures come "
+                    + "off it, and the measured quantities its signature claimed are withdrawn "
+                    + "from the measurement book by negative entries — to be claimed afresh "
+                    + "when it is signed again. Needs dpr:approve; a report still with the "
+                    + "engineer is his to send back through /verify.")
+    public DprResponse sendBack(@PathVariable UUID id,
+                                @Valid @RequestBody ReturnDprRequest request) {
+        return dprs.sendBack(id, request);
     }
 
     @PutMapping("/{id}/plant-rates")

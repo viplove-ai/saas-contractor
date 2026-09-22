@@ -85,7 +85,12 @@ public class DprResponses {
 
         boolean frozen = report.getWorkflowStatus() != DailyProgressReport.Workflow.DRAFT
                 && report.getWorkflowStatus() != DailyProgressReport.Workflow.REJECTED;
-        int posted = progressEntries.findByDprIdOrderByCreatedAt(report.getId()).size();
+        // The claims of the signature that stands. An earlier signature's were withdrawn when
+        // the report was sent back, and both those rows and their withdrawals still carry
+        // this report's id — counting them would report claims the book no longer holds.
+        int posted = progressEntries
+                .findByDprIdAndDprRevisionAndReversesEntryIdIsNullOrderByCreatedAt(
+                        report.getId(), report.getRevision()).size();
 
         return new DprResponse(report.getId(), report.getDprNumber(), report.getSiteId(),
                 siteName(report.getSiteId()), report.getProjectId(), report.getReportDate(),
@@ -106,6 +111,8 @@ public class DprResponses {
                 userName(report.getVerifiedBy()), report.getVerifiedAt(),
                 report.getApprovedBy(), userName(report.getApprovedBy()), report.getApprovedAt(),
                 report.getRejectionReason(),
+                report.getReturnedBy(), userName(report.getReturnedBy()), report.getReturnedAt(),
+                report.getRevision(),
                 // The count of what this report put into the measurement book, which happened
                 // at the signature. An approved report still carries it: the office accepting
                 // the document did not claim anything, and hiding the figure once it does

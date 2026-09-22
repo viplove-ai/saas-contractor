@@ -107,7 +107,7 @@ public class BoqProgressService implements BoqProgress {
     // ------------------------------------------------------------------ BoqProgress
 
     @Override
-    public PostResult postFromDpr(UUID dprId, UUID siteId, LocalDate entryDate,
+    public PostResult postFromDpr(UUID dprId, UUID siteId, LocalDate entryDate, int revision,
                                   List<Claim> claims) {
         int posted = 0;
         int skipped = 0;
@@ -118,14 +118,17 @@ public class BoqProgressService implements BoqProgress {
                 continue;   // a work item described in words but never measured claims nothing
             }
             // The idempotency check. A second verification of the same report must leave the
-            // contract claiming what was measured once, not twice.
-            if (entries.existsByDprIdAndBoqItemId(dprId, claim.boqItemId())) {
+            // contract claiming what was measured once, not twice — under this signature. A
+            // report sent back and signed again arrives with the next revision, and its
+            // earlier claims were withdrawn when it went back.
+            if (entries.existsByDprIdAndBoqItemIdAndDprRevisionAndReversesEntryIdIsNull(
+                    dprId, claim.boqItemId(), revision)) {
                 skipped++;
                 continue;
             }
             BoqItem item = requireLive(claim.boqItemId());
             assertClaimable(item);
-            post(item, siteId, entryDate, claim.quantity(), claim.remarks(), dprId);
+            post(item, siteId, entryDate, claim.quantity(), claim.remarks(), dprId, revision);
             posted++;
             if (item.overClaimedQuantity().signum() > 0) {
                 overClaimed.add(item.getId());
@@ -134,16 +137,65 @@ public class BoqProgressService implements BoqProgress {
 
         if (posted > 0 || skipped > 0) {
             audit.record("BOQ_PROGRESS", dprId, "POST_FROM_DPR", null,
-                    Map.of("posted", posted, "skipped", skipped,
+                    Map.of("posted", posted, "skipped", skipped, "revision", revision,
                             "overClaimed", overClaimed.stream().map(UUID::toString).toList()), null);
         }
         return new PostResult(posted, skipped, overClaimed);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The cancelled-line and placeholder checks that guard a claim are deliberately not run
+     * here: a withdrawal is undoing a claim that passed them, and a line cancelled since then
+     * must still give the quantity back — otherwise the contract would go on reporting work
+     * done on a line nobody may claim against.</p>
+     */
+    @Override
+    public int withdrawFromDpr(UUID dprId, int revision, String reason) {
+        int withdrawn = 0;
+        String remarks = "Withdrawn — report sent back after signature: " + reason;
+        UUID by = currentUser.currentUserIdOrNull();
+        for (BoqProgressEntry claim
+                : entries.findByDprIdAndDprRevisionAndReversesEntryIdIsNullOrderByCreatedAt(
+                        dprId, revision)) {
+            if (entries.existsByReversesEntryId(claim.getId())) {
+                continue;   // already taken out; sending the report back twice is not twice
+            }
+            BoqItem item = requireLive(claim.getBoqItemId());
+            try {
+                item.claimProgress(claim.getQuantity().negate(), claim.getEntryDate());
+            } catch (IllegalArgumentException e) {
+                // A later correction against the line already took out more than this claim
+                // put in. Refused rather than clamped: a withdrawal that took out less than
+                // the claim would leave the book saying part of a report nobody signed.
+                throw new BusinessException("boq.progress-below-zero",
+                        "Withdrawing the claim on %s would leave it with less than nothing "
+                                .formatted(item.getItemNumber())
+                                + "built: a later correction already took it below what this "
+                                + "report claimed. Correct that entry first.");
+            }
+            entries.save(BoqProgressEntry.withdrawing(claim, remarks, by));
+            withdrawn++;
+        }
+
+        if (withdrawn > 0) {
+            audit.record("BOQ_PROGRESS", dprId, "WITHDRAW_FROM_DPR", null,
+                    Map.of("withdrawn", withdrawn, "revision", revision), reason);
+        }
+        return withdrawn;
     }
 
     // ------------------------------------------------------------------ internals
 
     private BoqProgressEntry post(BoqItem item, UUID siteId, LocalDate entryDate,
                                   BigDecimal quantity, String remarks, UUID dprId) {
+        return post(item, siteId, entryDate, quantity, remarks, dprId, 0);
+    }
+
+    private BoqProgressEntry post(BoqItem item, UUID siteId, LocalDate entryDate,
+                                  BigDecimal quantity, String remarks, UUID dprId,
+                                  int dprRevision) {
         try {
             item.claimProgress(quantity, entryDate);
         } catch (IllegalArgumentException e) {
@@ -154,7 +206,7 @@ public class BoqProgressService implements BoqProgress {
                             + "so far.");
         }
         BoqProgressEntry entry = new BoqProgressEntry(orgId(), item.getId(), siteId, entryDate,
-                quantity, dprId, remarks, currentUser.currentUserIdOrNull());
+                quantity, dprId, dprRevision, remarks, currentUser.currentUserIdOrNull());
         return entries.save(entry);
     }
 
@@ -196,6 +248,7 @@ public class BoqProgressService implements BoqProgress {
     private static ProgressEntryResponse toResponse(BoqProgressEntry entry, BoqItem item) {
         return new ProgressEntryResponse(entry.getId(), entry.getBoqItemId(), item.getItemNumber(),
                 entry.getSiteId(), entry.getEntryDate(), entry.getQuantity(), entry.getDprId(),
+                entry.getReversesEntryId(),
                 entry.getRemarks(), entry.getRecordedBy(), entry.getCreatedAt());
     }
 

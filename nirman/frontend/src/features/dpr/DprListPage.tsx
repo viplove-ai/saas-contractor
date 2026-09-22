@@ -34,6 +34,7 @@ import { PrintDprDialog } from './PrintDprDialog';
 import {
   downloadDprPdf,
   useApproveDpr,
+  useSendBackSignedDpr,
   useDecideDpr,
   useDeleteDpr,
   useDpr,
@@ -281,6 +282,7 @@ function ReportPanel({
   const report = useDpr(id);
   const decide = useDecideDpr();
   const approve = useApproveDpr();
+  const sendBackSigned = useSendBackSignedDpr();
   const deleteDpr = useDeleteDpr();
   const [rejecting, setRejecting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -386,7 +388,17 @@ function ReportPanel({
       )}
 
       {data.workflowStatus === 'REJECTED' && data.rejectionReason && (
-        <Alert severity="warning">Sent back: {data.rejectionReason}</Alert>
+        <Alert severity="warning">
+          Sent back{data.returnedByName ? ` by ${data.returnedByName}` : ''}:{' '}
+          {data.rejectionReason}
+          {data.revision > 0 && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              This report had been signed. The measured lines its signature claimed were
+              withdrawn from the measurement book when it was sent back, and are claimed
+              afresh when it is signed again.
+            </Typography>
+          )}
+        </Alert>
       )}
       {data.workflowStatus === 'VERIFIED' && (
         <Alert severity="success">
@@ -511,6 +523,9 @@ function ReportPanel({
       </Paper>
 
       {decide.isError && <Alert severity="error">{apiErrorDetail(decide.error)}</Alert>}
+      {sendBackSigned.isError && (
+        <Alert severity="error">{apiErrorDetail(sendBackSigned.error)}</Alert>
+      )}
 
       {/*
         A working day nobody has written up yet. The server refuses to sign it and says so,
@@ -580,6 +595,33 @@ function ReportPanel({
         </Typography>
       )}
 
+      {/*
+        The office's other answer. A signed report used to be closed to correction, so one the
+        office read a week later and found wrong could only be argued about. Sending it back is
+        the same decision as approving, answered the other way — and unlike approving it moves
+        the measurement book, which the sentence beside the button says, because that is the
+        part somebody will not expect.
+      */}
+      {canApprove && (data.workflowStatus === 'VERIFIED' || data.workflowStatus === 'APPROVED') && (
+        <Stack spacing={1}>
+          <Button
+            variant="outlined"
+            color="warning"
+            sx={{ alignSelf: 'flex-start' }}
+            disabled={sendBackSigned.isPending}
+            onClick={() => setRejecting(true)}
+          >
+            Send back for correction
+          </Button>
+          <Typography variant="body2" color="text.secondary">
+            Returns the report to the site for both authors to correct and resubmit. The
+            engineer&apos;s signature{data.workflowStatus === 'APPROVED' ? ' and the approval' : ''}{' '}
+            come off it, and the measured lines it claimed are withdrawn from the measurement
+            book until it is signed again.
+          </Typography>
+        </Stack>
+      )}
+
       <Dialog open={rejecting} onClose={() => setRejecting(false)} fullWidth maxWidth="sm">
         <DialogTitle>Send this report back</DialogTitle>
         <DialogContent>
@@ -602,12 +644,21 @@ function ReportPanel({
           <Button onClick={() => setRejecting(false)}>Cancel</Button>
           <Button
             variant="contained"
-            disabled={!remarks.trim() || decide.isPending}
+            disabled={!remarks.trim() || decide.isPending || sendBackSigned.isPending}
             onClick={() => {
-              decide.mutate(
-                { id: data.id, action: 'REJECT', remarks },
-                { onSuccess: () => setRejecting(false) },
-              );
+              // One dialog, two calls: a report still with the engineer goes back through
+              // his decision, a signed one through the office's return.
+              if (data.workflowStatus === 'SUBMITTED') {
+                decide.mutate(
+                  { id: data.id, action: 'REJECT', remarks },
+                  { onSuccess: () => setRejecting(false) },
+                );
+              } else {
+                sendBackSigned.mutate(
+                  { id: data.id, reason: remarks },
+                  { onSuccess: () => setRejecting(false) },
+                );
+              }
             }}
           >
             Send back

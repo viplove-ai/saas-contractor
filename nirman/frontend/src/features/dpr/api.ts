@@ -185,6 +185,26 @@ export function useApproveDpr() {
 }
 
 /**
+ * The office sending a signed report back for correction, before or after its own approval.
+ *
+ * <p>Unlike approving, this moves the measurement book: the signature's claims are withdrawn
+ * and will be claimed afresh when the report is signed again, so the BOQ queries are
+ * invalidated exactly as a verification invalidates them.</p>
+ */
+export function useSendBackSignedDpr() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason: string }) =>
+      (await apiClient.post<Dpr>(`/dprs/${input.id}/send-back`, { reason: input.reason })).data,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: dprKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['boq-items'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+/**
  * What the plant on a handed-over report is charged at.
  *
  * <p>Its own call rather than part of the save, because the plant rows are the supervisor's

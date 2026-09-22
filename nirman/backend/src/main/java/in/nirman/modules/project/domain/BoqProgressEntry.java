@@ -30,6 +30,12 @@ import java.util.UUID;
  * which is the normal path: entering the contract and claiming work against it are different
  * acts, and the second one is what an engineer signs. It is null for a measurement recorded
  * directly against the line.</p>
+ *
+ * <p>{@code dprRevision} is which signature of that report posted it, and
+ * {@code reversesEntryId} marks a <b>withdrawal</b>: the negative row that takes a claim back
+ * out because the report was sent back after it was signed. A withdrawal keeps the report's
+ * id and revision and points at the row it undoes, so the line's history reads as what
+ * happened — claimed, withdrawn, claimed again — and never as a row that vanished.</p>
  */
 @Entity
 @Table(name = "boq_progress_entries")
@@ -59,6 +65,12 @@ public class BoqProgressEntry {
     @Column(name = "dpr_id", updatable = false)
     private UUID dprId;
 
+    @Column(name = "dpr_revision", nullable = false, updatable = false)
+    private int dprRevision;
+
+    @Column(name = "reverses_entry_id", updatable = false)
+    private UUID reversesEntryId;
+
     @Column(name = "remarks", updatable = false)
     private String remarks;
 
@@ -78,6 +90,12 @@ public class BoqProgressEntry {
 
     public BoqProgressEntry(UUID orgId, UUID boqItemId, UUID siteId, LocalDate entryDate,
                             BigDecimal quantity, UUID dprId, String remarks, UUID recordedBy) {
+        this(orgId, boqItemId, siteId, entryDate, quantity, dprId, 0, remarks, recordedBy);
+    }
+
+    public BoqProgressEntry(UUID orgId, UUID boqItemId, UUID siteId, LocalDate entryDate,
+                            BigDecimal quantity, UUID dprId, int dprRevision, String remarks,
+                            UUID recordedBy) {
         if (quantity == null || quantity.signum() == 0) {
             throw new IllegalArgumentException(
                     "a progress entry of zero says nothing; the constraint ck_boq_entry_qty agrees");
@@ -89,8 +107,33 @@ public class BoqProgressEntry {
         this.entryDate = entryDate;
         this.quantity = quantity;
         this.dprId = dprId;
+        this.dprRevision = dprRevision;
         this.remarks = remarks;
         this.recordedBy = recordedBy;
+    }
+
+    /**
+     * The row that takes {@code claim} back out of the measurement book.
+     *
+     * <p>Same line, same site, same day and same report, the opposite quantity, and a pointer
+     * at what it undoes. Dated the day of the original rather than the day it was withdrawn
+     * so that a month's progress nets to nothing for a report that was sent back — the work
+     * was never accepted as done on that day.</p>
+     */
+    public static BoqProgressEntry withdrawing(BoqProgressEntry claim, String remarks,
+                                               UUID recordedBy) {
+        if (claim.reversesEntryId != null) {
+            throw new IllegalArgumentException("a withdrawal cannot itself be withdrawn");
+        }
+        BoqProgressEntry entry = new BoqProgressEntry(claim.orgId, claim.boqItemId, claim.siteId,
+                claim.entryDate, claim.quantity.negate(), claim.dprId, claim.dprRevision,
+                remarks, recordedBy);
+        entry.reversesEntryId = claim.id;
+        return entry;
+    }
+
+    public boolean isWithdrawal() {
+        return reversesEntryId != null;
     }
 
     public UUID getId() {
@@ -119,6 +162,14 @@ public class BoqProgressEntry {
 
     public UUID getDprId() {
         return dprId;
+    }
+
+    public int getDprRevision() {
+        return dprRevision;
+    }
+
+    public UUID getReversesEntryId() {
+        return reversesEntryId;
     }
 
     public String getRemarks() {

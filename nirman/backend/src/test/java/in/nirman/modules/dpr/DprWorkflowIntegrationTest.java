@@ -1209,6 +1209,164 @@ class DprWorkflowIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isUnprocessableEntity());
     }
 
+    // ---------------------------------------------------------------- sent back after signature
+
+    /**
+     * The office reads a signed report, finds it wrong, and sends it back — and the whole point
+     * is what happens to the work it claimed. The signature put 7 into the measurement book;
+     * sending the report back takes the 7 out again, by a row and not by deletion; the
+     * corrected report claims 5 when it is signed the second time, and the line ends up at
+     * exactly what was measured. Both signatures come off in between, so nothing prints under
+     * an engineer's name that he is about to be asked to change.
+     */
+    @Test
+    @DisplayName("the office sends a signed report back, its claims are withdrawn, and it is signed again")
+    void theOfficeSendsBackASignedReport() throws Exception {
+        String supervisor = loginToken("vivek");
+        String engineer = loginToken("uttam");
+        String office = loginToken("viplove");
+        LocalDate day = freeDay();
+
+        BigDecimal before = completedQuantity(BOQ_BRICKWORK);
+        String id = draft(supervisor, engineer, day, "7");
+        submit(supervisor, id);
+        verify(engineer, id);
+        assertThat(completedQuantity(BOQ_BRICKWORK)).isEqualByComparingTo(before.add(new BigDecimal("7")));
+
+        sendBack(office, id, "The tape gave 5, not 7 — please correct and resend")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rejectionReason").value(
+                        org.hamcrest.Matchers.containsString("The tape gave 5")))
+                .andExpect(jsonPath("$.returnedByName").value("Viplove Chaudhary"))
+                .andExpect(jsonPath("$.verifiedAt").doesNotExist())
+                .andExpect(jsonPath("$.verifiedBy").doesNotExist())
+                .andExpect(jsonPath("$.progressPosted").doesNotExist());
+
+        assertThat(completedQuantity(BOQ_BRICKWORK))
+                .as("sending the report back withdraws what its signature claimed")
+                .isEqualByComparingTo(before);
+        assertThat(entriesFor(id))
+                .as("withdrawn by a row against the same report, not by deleting the claim")
+                .isEqualTo(2);
+        assertThat(withdrawalsFor(id)).isEqualTo(1);
+
+        // Both authors correct it: the engineer his quantity, the supervisor his handover.
+        writeWork(engineer, id, """
+                {"boqItemId":"%s","activity":"Brickwork 1:4","quantity":5}"""
+                .formatted(BOQ_BRICKWORK), "Brickwork on the north wall, remeasured");
+        submit(supervisor, id);
+        assertThat(report(office, id).hasNonNull("rejectionReason"))
+                .as("the reason travels with the return and is cleared at the next handover")
+                .isFalse();
+        verify(engineer, id);
+
+        assertThat(completedQuantity(BOQ_BRICKWORK))
+                .as("the second signature claims the corrected figure, and only that")
+                .isEqualByComparingTo(before.add(new BigDecimal("5")));
+        assertThat(entriesFor(id)).isEqualTo(3);
+        JsonNode resigned = report(office, id);
+        assertThat(resigned.get("progressPosted").asInt())
+                .as("the report counts the claims of the signature that stands")
+                .isEqualTo(1);
+        assertThat(resigned.get("revision").asInt()).isEqualTo(1);
+
+        mockMvc.perform(post("/api/v1/dprs/" + id + "/approval")
+                        .header("Authorization", "Bearer " + office))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"));
+    }
+
+    /** The office's own approval is not a wall against the office. */
+    @Test
+    @DisplayName("an approved report can be sent back too, and the approval comes off with the signature")
+    void theOfficeSendsBackAnApprovedReport() throws Exception {
+        String supervisor = loginToken("vivek");
+        String engineer = loginToken("uttam");
+        String office = loginToken("viplove");
+        LocalDate day = freeDay();
+
+        BigDecimal before = completedQuantity(BOQ_BRICKWORK);
+        String id = draft(supervisor, engineer, day, "3");
+        submit(supervisor, id);
+        verify(engineer, id);
+        mockMvc.perform(post("/api/v1/dprs/" + id + "/approval")
+                        .header("Authorization", "Bearer " + office))
+                .andExpect(status().isOk());
+
+        sendBack(office, id, "Approved against the wrong day's photograph")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.approvedAt").doesNotExist())
+                .andExpect(jsonPath("$.approvedByName").doesNotExist())
+                .andExpect(jsonPath("$.verifiedAt").doesNotExist());
+        assertThat(completedQuantity(BOQ_BRICKWORK)).isEqualByComparingTo(before);
+
+        // Back with the site: the supervisor may correct the day's account again.
+        long version = report(supervisor, id).get("version").asLong();
+        mockMvc.perform(put("/api/v1/dprs/" + id)
+                        .header("Authorization", "Bearer " + supervisor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"weather":"HEAVY_RAIN","version":%d}""".formatted(version)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.weather").value("HEAVY_RAIN"));
+    }
+
+    /**
+     * Sending back is the office's: the same decision as approving, answered the other way. A
+     * report still on the engineer's desk is his to return and not the office's, a draft has
+     * no signature to withdraw, and a return with no reason leaves two people guessing.
+     */
+    @Test
+    @DisplayName("only a signed report goes back through the office, with a reason, and not by the site")
+    void sendingBackIsTheOfficesAndNeedsASignature() throws Exception {
+        String supervisor = loginToken("vivek");
+        String engineer = loginToken("uttam");
+        String office = loginToken("viplove");
+        LocalDate day = freeDay();
+
+        String id = draft(supervisor, engineer, day, "2");
+        sendBack(office, id, "nothing here yet")
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail")
+                        .value(org.hamcrest.Matchers.containsString("no signature")));
+
+        submit(supervisor, id);
+        sendBack(office, id, "still with the engineer")
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail")
+                        .value(org.hamcrest.Matchers.containsString("still with the engineer")));
+
+        verify(engineer, id);
+        sendBack(supervisor, id, "not mine to send back")
+                .andExpect(status().isForbidden());
+        sendBack(office, id, "   ")
+                .andExpect(status().isBadRequest());
+        assertThat(report(office, id).get("workflowStatus").asText()).isEqualTo("VERIFIED");
+    }
+
+    /** Twice is once: the second return finds nothing to withdraw and nothing signed. */
+    @Test
+    @DisplayName("sending a report back twice does not withdraw its claims twice")
+    void sendingBackTwiceWithdrawsOnce() throws Exception {
+        String supervisor = loginToken("vivek");
+        String engineer = loginToken("uttam");
+        String office = loginToken("viplove");
+        LocalDate day = freeDay();
+
+        BigDecimal before = completedQuantity(BOQ_BRICKWORK);
+        String id = draft(supervisor, engineer, day, "4");
+        submit(supervisor, id);
+        verify(engineer, id);
+        sendBack(office, id, "once").andExpect(status().isOk());
+        sendBack(office, id, "twice").andExpect(status().isUnprocessableEntity());
+
+        assertThat(completedQuantity(BOQ_BRICKWORK)).isEqualByComparingTo(before);
+        assertThat(withdrawalsFor(id)).isEqualTo(1);
+    }
+
     /**
      * The supervisor's half: a day at the site, and what it was like. No work on it, because
      * work done is not his to write.
@@ -1315,6 +1473,13 @@ class DprWorkflowIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.workflowStatus").value("VERIFIED"));
     }
 
+    private ResultActions sendBack(String token, String id, String reason) throws Exception {
+        return mockMvc.perform(post("/api/v1/dprs/" + id + "/send-back")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(java.util.Map.of("reason", reason))));
+    }
+
     private JsonNode report(String token, String id) throws Exception {
         MvcResult result = mockMvc.perform(get("/api/v1/dprs/" + id)
                         .header("Authorization", "Bearer " + token))
@@ -1327,6 +1492,14 @@ class DprWorkflowIntegrationTest extends AbstractIntegrationTest {
         return jdbc.queryForObject(
                 "SELECT completed_quantity FROM boq_items WHERE id = ?::uuid",
                 BigDecimal.class, boqItemId);
+    }
+
+    private int withdrawalsFor(String dprId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM boq_progress_entries "
+                        + "WHERE dpr_id = ?::uuid AND reverses_entry_id IS NOT NULL",
+                Integer.class, dprId);
+        return count == null ? 0 : count;
     }
 
     private int entriesFor(String dprId) {

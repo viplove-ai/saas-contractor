@@ -143,6 +143,7 @@ function existingDraft(status: DprWorkflow = 'DRAFT', overrides: Partial<Dpr> = 
     snapshotFrozen: status !== 'DRAFT',
     instructionsReceived: 'The junior engineer asked for the sill course to be re-checked',
     version: 3,
+    revision: 0,
     workItems: [
       {
         id: 'wi-1',

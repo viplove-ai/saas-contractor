@@ -66,6 +66,11 @@ public final class BoqDtos {
             BigDecimal quantity,
             /** Set when the claim arrived through a verified daily progress report. */
             UUID dprId,
+            /**
+             * Set on a withdrawal: the claim this negative row takes back out, because the
+             * report it came from was sent back after it was signed.
+             */
+            UUID reversesEntryId,
             String remarks,
             UUID recordedBy,
             Instant createdAt) {

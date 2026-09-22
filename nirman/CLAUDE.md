@@ -298,6 +298,27 @@ if the tests pass:
   would put the contract's progress with somebody who was not there. What it buys is the recorded
   moment of acceptance the office never had: before it, a fortnight of signed figures was first
   met in a monthly return. It is refused on anything but a `VERIFIED` report and refused twice.
+- **A signed report is not closed to the office, and sending it back withdraws what it claimed.**
+  Until V65 the engineer's signature was the last moment anybody could send a report back, and a
+  report the office read a week later and found wrong — the wrong day's weather, a quantity the
+  tape did not agree with — could only be argued about. `POST /dprs/{id}/send-back` is the
+  office's, on a `VERIFIED` or an `APPROVED` report, with a reason: it goes to `REJECTED` like a
+  report the engineer returned, both authors correct it, the supervisor hands it over again and
+  it is signed again, and `revision` counts how many times, as `expenses.revision` does. **The
+  claims come out with the signature.** The signature is what posted the measured quantities, so
+  `BoqProgress.withdrawFromDpr` posts a **negative row per claim** — same line, same day, same
+  report, pointing at the row it undoes through `reverses_entry_id` — never a deletion, so the
+  line's history reads claimed, withdrawn, claimed again. Without that the corrected report would
+  either double-claim on its second signature or, worse, be skipped by `uq_boq_entry_dpr_item` as
+  already posted and never claim the corrected figure; the index is therefore over
+  `(dpr_id, boq_item_id, dpr_revision)` and each signature claims under its own revision. **Both
+  signatures come off**: a report printed while it is back with the site must not draw the
+  engineer's name under figures he is about to be asked to change, and `ck_dpr_decided_by` is
+  restated so a `REJECTED` report names its returner (`returned_by`) rather than a verifier it
+  no longer has. **No new permission** — this is `dpr:approve`: deciding that a signed document
+  is accepted and deciding instead that it needs correcting are one question answered by one
+  person, and the engineer is deliberately not given it, because he sends back what is still on
+  his desk and a report he has signed is no longer his to open.
 - **The observations step asks two questions, and used to ask seven.** What survives is
   instructions received from the department and the plan for tomorrow — the two things the
   office cannot learn from any other record. The summary of work restated the work rows above
@@ -985,6 +1006,14 @@ for why it is not `advance:issue`. It moves no row and changes no screen of the 
 `uq_alloc_open_site`, one open posting per worker *per site*. It moves no row and adds no
 column; what it changes is where "one man, one roll, one morning" is enforced — see the rule
 above. **No new permission.**
+
+`V65` lets the office send a signed report back: `daily_progress_reports.revision`,
+`returned_at` and `returned_by` (the engineer's earlier returns are carried onto the last two
+from `verified_by`, and `ck_dpr_decided_by` is restated over them); and on
+`boq_progress_entries` the `dpr_revision` a claim was posted under and the `reverses_entry_id`
+a withdrawal points at, with `uq_boq_entry_dpr_item` rebuilt per revision and
+`uq_boq_entry_reversal` keeping a withdrawal to one per claim. **No new permission** — see the
+rule above.
 
 `V60` is the member's own signature: `users.signature_attachment_id`, nullable, the file in
 `attachments` claimed to the user id. **No new permission** — see the rule above for why nobody

@@ -481,6 +481,14 @@ export interface Dpr {
   approvedByName?: string;
   approvedAt?: string;
   rejectionReason?: string;
+  /** Who last sent it back — the engineer from his desk, or the office after a signature. */
+  returnedByName?: string;
+  returnedAt?: string;
+  /**
+   * How many times it was sent back after a signature. Each signature claims its measured
+   * lines afresh; the previous signature's claims were withdrawn when it went back.
+   */
+  revision: number;
   progressPosted?: number;
   version: number;
   workItems: WorkItemResponse[];

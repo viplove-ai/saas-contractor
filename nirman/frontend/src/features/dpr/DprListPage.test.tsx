@@ -53,6 +53,7 @@ function dpr(overrides: Partial<Dpr> & { id: string; dprNumber: string }): Dpr {
     expenseAmount: 1800,
     dayCost: 6875,
     version: 1,
+    revision: 0,
     workItems: [],
     labour: [],
     machinery: [],
@@ -463,6 +464,97 @@ describe('DprListPage', () => {
     expect(
       screen.queryByRole('button', { name: 'Approve for the office' }),
     ).not.toBeInTheDocument();
+  });
+
+  /**
+   * The office's other answer. A signed report used to be closed; now the office can send it
+   * back for correction, and the call is its own — not the engineer's decision — because it
+   * withdraws what the signature claimed.
+   */
+  it('lets the office send a signed report back for correction, with a reason', async () => {
+    permissions = ['dpr:draft', 'dpr:approve'];
+    mockGets(
+      dpr({
+        id: 'd1',
+        dprNumber: 'DPR-2025-9002',
+        workflowStatus: 'VERIFIED',
+        verifiedByName: 'Uttam Rana',
+        progressPosted: 1,
+      }),
+    );
+    post.mockResolvedValue({ data: { ...SUBMITTED, workflowStatus: 'REJECTED' } });
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+
+    await openReport(user, 'DPR-2025-9002');
+    await user.click(await screen.findByRole('button', { name: 'Send back for correction' }));
+    await user.type(screen.getByLabelText('What needs fixing'), 'The tape gave 5, not 7');
+    await user.click(screen.getAllByRole('button', { name: 'Send back' }).at(-1)!);
+
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0]![0]).toBe('/dprs/d1/send-back');
+    expect(post.mock.calls[0]![1]).toEqual({ reason: 'The tape gave 5, not 7' });
+  });
+
+  /** The office's own approval is not a wall against the office. */
+  it('offers the send-back on an approved report too, and says the approval comes off', async () => {
+    permissions = ['dpr:draft', 'dpr:approve'];
+    mockGets(
+      dpr({
+        id: 'd1',
+        dprNumber: 'DPR-2025-9002',
+        workflowStatus: 'APPROVED',
+        approvedByName: 'Viplove Chaudhary',
+        approvedAt: '2025-06-12T05:00:00Z',
+      }),
+    );
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+
+    await openReport(user, 'DPR-2025-9002');
+    expect(
+      await screen.findByRole('button', { name: 'Send back for correction' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/and the approval come off it/)).toBeInTheDocument();
+  });
+
+  /** Sending back a signed report is the office's; the engineer returns only what is on his desk. */
+  it('offers the engineer no send-back on a report he has signed', async () => {
+    permissions = ['dpr:draft', 'dpr:verify'];
+    mockGets(
+      dpr({ id: 'd1', dprNumber: 'DPR-2025-9002', workflowStatus: 'VERIFIED', progressPosted: 1 }),
+    );
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+
+    await openReport(user, 'DPR-2025-9002');
+    await screen.findAllByText('DPR-2025-9002');
+    expect(
+      screen.queryByRole('button', { name: 'Send back for correction' }),
+    ).not.toBeInTheDocument();
+  });
+
+  /** A returned report says who returned it and that its claims were withdrawn. */
+  it('names who sent a signed report back and what happened to its claims', async () => {
+    permissions = ['dpr:draft'];
+    mockGets(
+      dpr({
+        id: 'd1',
+        dprNumber: 'DPR-2025-9002',
+        workflowStatus: 'REJECTED',
+        rejectionReason: 'Wrong day photographed',
+        returnedByName: 'Viplove Chaudhary',
+        revision: 1,
+      }),
+    );
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+
+    await openReport(user, 'DPR-2025-9002');
+    expect(
+      await screen.findByText(/Sent back by Viplove Chaudhary: Wrong day photographed/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/withdrawn from the measurement book/)).toBeInTheDocument();
   });
 
   /** An approved report says who accepted it. A status chip alone answers "when" and not "who". */
