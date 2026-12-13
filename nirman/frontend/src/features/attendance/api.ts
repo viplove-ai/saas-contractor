@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { offlineDb } from '../../offline/db';
 import { saveOrQueue } from '../../offline/saveOrQueue';
 import { apiClient } from '../../shared/apiClient';
 import type {
@@ -72,17 +73,36 @@ export function useSaveAttendance(siteId: string, date: string, siteLabel: strin
         overtimeReason: draft.overtimeReason || undefined,
       }));
       const payload = { siteId, date, entries };
+      const clientId = `attendance:${siteId}:${date}`;
+      /*
+        The queue keeps one batch per site and day, and putting a second one replaces the
+        first. On its own screen that was right — the second save carried every mark on the
+        roll. The daily report saves the muster each time its step is left, and a muster
+        reopened with no signal shows only what the server last said, so the second save may
+        carry one man marked late. It is added to the waiting batch, the later mark for the
+        same man winning, so the thirty marked before it are not dropped.
+      */
+      const waiting = await offlineDb.drafts.get(clientId);
+      const waitingEntries =
+        waiting && waiting.status === 'PENDING'
+          ? ((waiting.payload as { entries?: typeof entries }).entries ?? [])
+          : [];
+      const marked = new Set(entries.map((entry) => entry.workerId));
+      const queuedPayload = {
+        ...payload,
+        entries: [...waitingEntries.filter((entry) => !marked.has(entry.workerId)), ...entries],
+      };
       const saved = await saveOrQueue({
         send: async () => (await apiClient.post<BulkResult>('/attendance/bulk', payload)).data,
         queue: {
           // One batch per site and day, so a supervisor who marks ten more men after lunch
           // has one queued muster carrying everything rather than two that overlap.
-          clientId: `attendance:${siteId}:${date}`,
+          clientId,
           entityType: 'ATTENDANCE',
           siteId,
           businessDate: date,
-          payload,
-          summary: `${entries.length} attendance mark(s) — ${siteLabel}`,
+          payload: queuedPayload,
+          summary: `${queuedPayload.entries.length} attendance mark(s) — ${siteLabel}`,
         },
       });
       return saved.outcome === 'SENT'
