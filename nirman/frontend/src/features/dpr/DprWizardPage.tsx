@@ -16,14 +16,15 @@ import {
   Paper,
   Stack,
   Step,
-  StepLabel,
+  StepButton,
   Stepper,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
+import axios from 'axios';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiErrorDetail } from '../../shared/apiClient';
 import { formatAmount, formatHours, formatQuantity } from '../../shared/formatters';
@@ -31,6 +32,7 @@ import { DeleteRecordDialog } from '../../shared/DeleteRecordDialog';
 import { RecordTable, type RecordColumn } from '../../shared/RecordTable';
 import { useSelectedSite } from '../../shared/siteSelection';
 import { StatusChip } from '../../shared/StatusChip';
+import { MarkAttendancePage, type MusterHandle } from '../attendance/MarkAttendancePage';
 import { useAuth } from '../auth/AuthContext';
 import { usePickItems, useWorkDay } from '../worklog/api';
 import { WorkDoneStep, type Measuring } from '../worklog/WorkDoneStep';
@@ -46,11 +48,7 @@ import {
   useSubmitDpr,
   useUpdateDpr,
 } from './api';
-import {
-  ExpenseCard,
-  OutsourcedLabourCard,
-  PhotoCard,
-} from './DayEntry';
+import { OutsourcedLabourCard, PhotoCard } from './DayEntry';
 import { causeLabel, causeNeedsNote, isWritable, NON_OPERATIONAL_CAUSES } from './types';
 import type {
   Dpr,
@@ -66,26 +64,31 @@ import type {
   WorkItemInput,
 } from './types';
 
-const DAY_STEP = 'The day so far';
+const MATERIAL_STEP = 'Material received';
+const EXPENSE_STEP = 'Expenses';
+const DAY_STEP = 'Did the site work?';
 const WORK_STEP = 'Work done';
-const OBSERVATION_STEP = 'Observations';
+const PHOTO_STEP = 'Photographs';
 
 /**
- * The steps this person has on this report.
+ * The steps of the report, the same five for the supervisor and the engineer.
  *
- * <p>Two things narrow it. The report has two authors — the supervisor records what the day
- * <b>was</b> and hands it over, the engineer records what was <b>built</b> and signs — so a
- * supervisor never sees the last two steps at all. And a day the site did not work has only
- * the first step for either of them: there is nothing built to describe and nothing observed
- * to write down, and the cause is the whole of what the report has to say.</p>
+ * <p>In the order the day is told: what arrived, what was spent, whether the site worked and
+ * who stood on it, what was built, and the photographs that say somebody was there. A day the
+ * site did not work has no work step — there is nothing built to describe, and the cause is
+ * what the report has to say. Who may write which half is unchanged and decided per field,
+ * not by hiding steps: the engineer reads the supervisor's account of the day and writes the
+ * measured work and the observations.</p>
  */
-function stepsFor(canVerify: boolean, operational: boolean): string[] {
-  if (!operational) {
-    return [DAY_STEP];
-  }
-  // Item first (docs/11): what was worked on, then everything else the day was. Both authors
-  // see the same item list — the supervisor reports a quantity, the engineer measures it.
-  return canVerify ? [WORK_STEP, DAY_STEP, OBSERVATION_STEP] : [WORK_STEP, DAY_STEP];
+function stepsFor(operational: boolean): string[] {
+  return operational
+    ? [MATERIAL_STEP, EXPENSE_STEP, DAY_STEP, WORK_STEP, PHOTO_STEP]
+    : [MATERIAL_STEP, EXPENSE_STEP, DAY_STEP, PHOTO_STEP];
+}
+
+/** A save that got no answer at all — no signal — rather than an answer that refused it. */
+function noAnswer(error: unknown): boolean {
+  return axios.isAxiosError(error) && !error.response;
 }
 
 /** The day's men, grouped the way the muster groups them. */
@@ -267,6 +270,18 @@ export function DprWizardPage() {
   const [photos, setPhotos] = useState<File[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [sendingBack, setSendingBack] = useState(false);
+  /*
+    The id a new report will be created under, fixed when the day is opened rather than when
+    it is first saved. Moving between steps saves, and two quick taps on Next must create one
+    report, not two: the second send carries the same id and the server answers with the first.
+  */
+  const [newReportId, setNewReportId] = useState(() => crypto.randomUUID());
+  // A save is in flight; further taps wait for it rather than starting a second one.
+  const moving = useRef(false);
+  const [movingNow, setMovingNow] = useState(false);
+  const [navNote, setNavNote] = useState<string | null>(null);
+  const [navError, setNavError] = useState<string | null>(null);
+  const muster = useRef<MusterHandle>(null);
   const [sendBackReason, setSendBackReason] = useState('');
 
   const { hasPermission } = useAuth();
@@ -384,6 +399,9 @@ export function DprWizardPage() {
   useEffect(() => {
     setSaved(null);
     setSavedHere(false);
+    setNewReportId(crypto.randomUUID());
+    setNavNote(null);
+    setNavError(null);
     setStep(0);
     setDraftChoice('UNDECIDED');
     clearForm();
@@ -426,13 +444,25 @@ export function DprWizardPage() {
     existingReport && existingReport.workflowStatus === 'SUBMITTED',
   );
 
+  /*
+    A report that is no longer anybody's to write — signed, approved — opens for reading: its
+    five steps can be walked through and nothing on them is saved. There is no choice to make
+    about it, so none is asked.
+  */
+  const closedForReading = Boolean(
+    existingReport && !isWritable(existingReport.workflowStatus),
+  );
+
   useEffect(() => {
-    if (handedToMe && existingReport && draftChoice === 'UNDECIDED' && !saved) {
+    if (
+      (handedToMe || closedForReading)
+      && existingReport && draftChoice === 'UNDECIDED' && !saved
+    ) {
       resumeDraft(existingReport);
     }
     // resumeDraft only calls setState; the report arriving is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handedToMe, existingReport, draftChoice, saved]);
+  }, [handedToMe, closedForReading, existingReport, draftChoice, saved]);
 
   /** The report the screen is standing on, whichever door it came through. */
   const report = saved ?? existingReport;
@@ -465,7 +495,7 @@ export function DprWizardPage() {
     (canVerify || canApprove)
     && (report?.workflowStatus === 'SUBMITTED' || report?.workflowStatus === 'VERIFIED');
 
-  const steps = stepsFor(canVerify, siteOperational);
+  const steps = stepsFor(siteOperational);
   // Flipping the day to "no work" while standing on the observations step would otherwise
   // leave the wizard on a step that no longer exists.
   const activeStep = Math.min(step, steps.length - 1);
@@ -638,7 +668,7 @@ export function DprWizardPage() {
       return next;
     }
     const created = await create.mutateAsync({
-      id: crypto.randomUUID(),
+      id: newReportId,
       siteId,
       reportDate,
       ...conditions(),
@@ -649,10 +679,51 @@ export function DprWizardPage() {
     return created;
   }
 
-  async function saveDraftWithPhotos() {
-    const draft = await saveDraft();
-    await uploadPhotos(draft.id);
-    await savePlantRates(draft.id);
+  /**
+   * The only way the step changes — Next, Back and a tap on the step bar all come here — and
+   * the only save the report has.
+   *
+   * <p>Leaving a step saves it: the muster when leaving the day's step, then the report's own
+   * fields, the photographs waiting to go up and the office's plant rates. A save that gets no
+   * answer at all does not hold him on the step — the site has no signal half the evening, and
+   * what he typed is still on this screen and goes with the next move. A save the server
+   * <b>refused</b> does hold him there, with its reason: moving on would leave him believing a
+   * report was saved that was not.</p>
+   *
+   * <p>A signed or closed report is read, not written, so moving through it saves nothing.</p>
+   */
+  async function goTo(next: number) {
+    if (moving.current || next === activeStep) {
+      return;
+    }
+    moving.current = true;
+    setMovingNow(true);
+    setNavError(null);
+    try {
+      if (!closed && siteId) {
+        if (steps[activeStep] === DAY_STEP) {
+          await muster.current?.flush();
+        }
+        const draft = await saveDraft();
+        await uploadPhotos(draft.id);
+        await savePlantRates(draft.id);
+      }
+      setNavNote(null);
+      setStep(next);
+    } catch (caught) {
+      if (noAnswer(caught)) {
+        setNavNote(
+          'No signal. What you entered is kept on this screen and is saved the next time you'
+            + ' move between steps with a signal.',
+        );
+        setStep(next);
+      } else {
+        setNavError(apiErrorDetail(caught));
+      }
+    } finally {
+      moving.current = false;
+      setMovingNow(false);
+    }
   }
 
   /**
@@ -781,6 +852,9 @@ export function DprWizardPage() {
   const photographsOnReport = (saved?.photos.length ?? 0) + photos.length;
   const photographMissing = photographsOnReport === 0;
   const onLastStep = activeStep === steps.length - 1;
+  // Until the day has loaded there is nothing to save it into; a lost day needs its cause
+  // before it can be saved; and a draft already covering the day needs an answer first.
+  const canMove = Boolean(prefill.data) && !mustChoose && !causeMissing && !movingNow;
 
   return (
     <Stack spacing={2}>
@@ -921,214 +995,206 @@ export function DprWizardPage() {
         </Alert>
       )}
 
-      {steps.length > 1 && (
-        <Stepper activeStep={activeStep} alternativeLabel sx={{ display: { xs: 'none', sm: 'flex' } }}>
-          {steps.map((label) => (
-            <Step key={label}>
-              <StepLabel>{label}</StepLabel>
-            </Step>
-          ))}
-        </Stepper>
-      )}
+      {/*
+        The step bar is how the report is moved through, on a phone too: any step can be opened
+        again to read or change it, and opening one saves the step being left, exactly as Next
+        does. There is no other Save on the report.
+      */}
+      <Stepper nonLinear activeStep={activeStep} alternativeLabel>
+        {steps.map((label, index) => (
+          <Step key={label} completed={false}>
+            <StepButton
+              onClick={() => void goTo(index)}
+              disabled={!canMove}
+              aria-current={index === activeStep ? 'step' : undefined}
+            >
+              {label}
+            </StepButton>
+          </Step>
+        ))}
+      </Stepper>
 
       {prefill.isLoading && <CircularProgress />}
       {prefill.isError && <Alert severity="error">{apiErrorDetail(prefill.error)}</Alert>}
       {error && <Alert severity="error">{apiErrorDetail(error)}</Alert>}
+      {/* The save's own error is already said just above; this one is for anything else. */}
+      {navError && !error && <Alert severity="error">{navError}</Alert>}
+      {navNote && <Alert severity="info">{navNote}</Alert>}
+
+      {steps[activeStep] === MATERIAL_STEP && (
+        <Typography color="text.secondary">What arrived at the site today.</Typography>
+      )}
+
+      {steps[activeStep] === EXPENSE_STEP && (
+        <Typography color="text.secondary">What was spent at the site today.</Typography>
+      )}
 
       {steps[activeStep] === DAY_STEP && (
         <>
-          <DayStatusCard
-            operational={siteOperational}
-            cause={cause}
-            note={causeNote}
-            readOnly={!conditionsWritable}
-            contradictions={contradictions}
-            onOperationalChange={(next) => {
-              setSiteOperational(next);
-              if (next) {
-                setCause('');
-                setCauseNote('');
-              }
-              // Stay on this step: with work it is the second, without it the only one.
-              setStep(stepsFor(canVerify, next).indexOf(DAY_STEP));
-            }}
-            onCauseChange={setCause}
-            onNoteChange={setCauseNote}
-          />
+        <DayStatusCard
+          operational={siteOperational}
+          cause={cause}
+          note={causeNote}
+          readOnly={!conditionsWritable}
+          contradictions={contradictions}
+          onOperationalChange={(next) => {
+            setSiteOperational(next);
+            if (next) {
+              setCause('');
+              setCauseNote('');
+            }
+            // Stay on this step: it is the third whether or not the site worked.
+            setStep(stepsFor(next).indexOf(DAY_STEP));
+          }}
+          onCauseChange={setCause}
+          onNoteChange={setCauseNote}
+        />
 
+        {/*
+          The conditions the day was worked in, and they are the supervisor's — he was
+          standing in them. Beside the operational question rather than three steps away,
+          because "rain" and "the site did not work, because of the weather" are one answer
+          given twice and they belong on one screen where they can be seen to agree.
+        */}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <TextField
+            select
+            label="Weather"
+            value={weather}
+            onChange={(e) => setWeather(e.target.value as Weather)}
+            disabled={!conditionsWritable}
+            sx={{ minWidth: 160 }}
+          >
+            {WEATHER.map((option) => (
+              <MenuItem key={option.value} value={option.value}>
+                {option.label}
+              </MenuItem>
+            ))}
+          </TextField>
           {/*
-            The conditions the day was worked in, and they are the supervisor's — he was
-            standing in them. Beside the operational question rather than three steps away,
-            because "rain" and "the site did not work, because of the weather" are one answer
-            given twice and they belong on one screen where they can be seen to agree.
+            The two numbers share a row on the handset instead of taking a line each. Both
+            hold three characters, so a column of them is mostly empty screen between the
+            weather and the entry cards — and they are read together anyway: hot, and two
+            hours off the brickwork.
+
+            Hours lost is the operationally useful half of a weather note: "rain" is
+            weather, "an hour and a half off the brickwork" is a delay somebody can price.
           */}
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <Stack direction="row" spacing={2}>
             <TextField
-              select
-              label="Weather"
-              value={weather}
-              onChange={(e) => setWeather(e.target.value as Weather)}
+              label="Temperature (°C)"
+              type="number"
+              value={temperatureC}
+              onChange={(e) => setTemperatureC(e.target.value)}
               disabled={!conditionsWritable}
-              sx={{ minWidth: 160 }}
-            >
-              {WEATHER.map((option) => (
-                <MenuItem key={option.value} value={option.value}>
-                  {option.label}
-                </MenuItem>
-              ))}
-            </TextField>
-            {/*
-              The two numbers share a row on the handset instead of taking a line each. Both
-              hold three characters, so a column of them is mostly empty screen between the
-              weather and the entry cards — and they are read together anyway: hot, and two
-              hours off the brickwork.
-
-              Hours lost is the operationally useful half of a weather note: "rain" is
-              weather, "an hour and a half off the brickwork" is a delay somebody can price.
-            */}
-            <Stack direction="row" spacing={2}>
-              <TextField
-                label="Temperature (°C)"
-                type="number"
-                value={temperatureC}
-                onChange={(e) => setTemperatureC(e.target.value)}
-                disabled={!conditionsWritable}
-                sx={{ flex: 1, maxWidth: { sm: 160 } }}
-              />
-              <TextField
-                label="Working hours lost"
-                type="number"
-                value={workingHoursLost}
-                onChange={(e) => setWorkingHoursLost(e.target.value)}
-                disabled={!conditionsWritable}
-                sx={{ flex: 1, maxWidth: { sm: 180 } }}
-              />
-            </Stack>
+              sx={{ flex: 1, maxWidth: { sm: 160 } }}
+            />
+            <TextField
+              label="Working hours lost"
+              type="number"
+              value={workingHoursLost}
+              onChange={(e) => setWorkingHoursLost(e.target.value)}
+              disabled={!conditionsWritable}
+              sx={{ flex: 1, maxWidth: { sm: 180 } }}
+            />
           </Stack>
+        </Stack>
 
-          {siteOperational && prefill.data && (
-            <PrefillStep data={prefill.data} />
-          )}
 
           {/*
-            Below the figures rather than above them, and in the order the day happens. What
-            the records already know comes first — most evenings that is the whole answer and
-            he scrolls past these — and what is still missing can be typed here rather than
-            on four other screens.
-
-            Open for as long as the day's account is his, the handover included. They were shut
-            at the handover on the strength of the report's figures being frozen, which is an
-            argument about the wrong document: these boxes write to the muster, the store and
-            the bill book and never to the report. The lorry that arrived at half past six is a
-            goods receipt whether or not the report has gone, and closing them sent the one man
-            who saw it to four other screens to say so. What they no longer do is move the sent
-            report — said in the line below rather than enforced by an empty screen, because a
-            document that differs from today's records is information and not a fault.
+            Who stood on the site, marked here rather than on another screen. The marks are
+            saved when he moves to another step, like everything else on the report.
           */}
-          {siteOperational && conditionsWritable && (
-            <>
-              <Typography variant="h2" sx={{ fontSize: '1.15rem', mt: 1 }}>
-                Anything not entered yet
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: -1 }}>
-                Each box saves on its own, into the same records the other screens write to.
-                {handedOver
-                  && ' The report has gone, so its figures stay as they were sent \u2014 what you enter'
-                    + ' now shows in the records above and in the month, not on that document.'}
-              </Typography>
-              <OutsourcedLabourCard siteId={siteId} date={reportDate} onSaved={refreshDay} />
-              <ExpenseCard siteId={siteId} date={reportDate} onSaved={refreshDay} />
-              {/*
-                Material is not a box on this page any more, and the two screens it belongs on
-                are one tap away. A delivery carries a challan, a supplier, an invoice number, a
-                rate the office puts on afterwards and two photographs taken while the lorry is
-                still at the gate; a card built for a quick line got deliveries typed from memory
-                in the evening with nothing behind them. Links rather than silence, because the
-                man reading this step is the man who has the delivery to enter.
-              */}
-              <MaterialElsewhere />
-            </>
-          )}
-
-          {/*
-            Plant, on the day step rather than beside the work claimed. A mixer that ran six
-            hours and stood for two is something the supervisor watched happen: it measures
-            against no contract line, nothing is billed off it, and he is the man who was
-            there to see it. The idle hours are the half worth having — a machine that stood
-            for four hours is a story about the rain, not about the machine.
-          */}
-          {siteOperational && (
-            <MachineryEditor
-              lines={machinery}
-              readOnly={!conditionsWritable}
-              rateWritable={canPricePlant}
-              onChange={setMachinery}
+          {siteOperational && siteId && (
+            <MarkAttendancePage
+              ref={muster}
+              embed={{ siteId, date: reportDate, readOnly: !conditionsWritable }}
             />
           )}
-
-          <PhotoCard
-            files={photos}
-            onChange={setPhotos}
-            uploaded={saved?.photos ?? []}
-            siteCode={sites.data?.find((site) => site.id === siteId)?.code}
-            reportDate={reportDate}
-          />
-          {photoError && <Alert severity="warning">{photoError}</Alert>}
         </>
       )}
 
       {steps[activeStep] === WORK_STEP && (
-        <WorkDoneStep
-          siteId={siteId}
-          siteLabel={sites.data?.find((site) => site.id === siteId)?.name ?? ''}
-          date={reportDate}
-          day={workDay.data}
-          loading={workDay.isLoading}
-          items={pickItems.data}
-          itemsLoading={pickItems.isLoading}
-          itemsError={pickItems.isError ? apiErrorDetail(pickItems.error) : undefined}
-          charged={(prefill.data?.suggestedWorkItems ?? []).filter(
-            (item) => !item.because.includes('work recorded'),
+        <>
+          <WorkDoneStep
+            siteId={siteId}
+            siteLabel={sites.data?.find((site) => site.id === siteId)?.name ?? ''}
+            date={reportDate}
+            day={workDay.data}
+            loading={workDay.isLoading}
+            items={pickItems.data}
+            itemsLoading={pickItems.isLoading}
+            itemsError={pickItems.isError ? apiErrorDetail(pickItems.error) : undefined}
+            charged={(prefill.data?.suggestedWorkItems ?? []).filter(
+              (item) => !item.because.includes('work recorded'),
+            )}
+            readOnly={blocked}
+            measuring={measuring}
+          />
+
+          {/*
+            External labour and plant, beside the work rather than three steps away. Both are
+            the supervisor's half of the day: the gang counted at the gate and the mixer that
+            ran — neither is a claim against a contract line, so plant stays one list for the
+            day and not a figure per item.
+          */}
+          {siteOperational && conditionsWritable && (
+            <OutsourcedLabourCard siteId={siteId} date={reportDate} onSaved={refreshDay} />
           )}
-          readOnly={blocked}
-          measuring={measuring}
+        {siteOperational && (
+          <MachineryEditor
+            lines={machinery}
+            readOnly={!conditionsWritable}
+            rateWritable={canPricePlant}
+            onChange={setMachinery}
+          />
+        )}
+        </>
+      )}
+
+      {steps[activeStep] === PHOTO_STEP && (
+        <>
+          {/* The day in figures, read once more before it is handed over or signed. */}
+          {siteOperational && prefill.data && <PrefillStep data={prefill.data} />}
+
+        <PhotoCard
+          files={photos}
+          onChange={setPhotos}
+          uploaded={saved?.photos ?? []}
+          siteCode={sites.data?.find((site) => site.id === siteId)?.code}
+          reportDate={reportDate}
         />
+        {photoError && <Alert severity="warning">{photoError}</Alert>}
+
+          {/*
+            Two boxes that only the engineer is asked: an instruction the department gave on
+            site, and what the site intends to do next — the two things the office cannot learn
+            from any other record.
+          */}
+          {canVerify && siteOperational && (
+            <Stack spacing={2}>
+            <TextField
+              label="Instructions received from the department"
+              value={instructionsReceived}
+              onChange={(e) => setInstructions(e.target.value)}
+              disabled={blocked}
+              multiline
+              minRows={3}
+              helperText="What was said on site, and by whom. Blank if nothing was."
+            />
+            <TextField
+              label="Plan for tomorrow"
+              value={nextDayPlan}
+              onChange={(e) => setNextDayPlan(e.target.value)}
+              disabled={blocked}
+              multiline
+              minRows={3}
+            />
+            </Stack>
+          )}
+        </>
       )}
 
-      {/*
-        Two boxes on a step that had seven. Four of the five that went were prose the site was
-        asked for every evening and answered with "nil", and the fifth restated the work rows
-        on the step before it — a form that asks more than it needs teaches the man filling it
-        that nothing on it is worth reading. These two are what the office cannot learn from
-        any other record: an instruction the department gave on site, and what the site
-        intends to do next.
-      */}
-      {steps[activeStep] === OBSERVATION_STEP && (
-        <Stack spacing={2}>
-          <TextField
-            label="Instructions received from the department"
-            value={instructionsReceived}
-            onChange={(e) => setInstructions(e.target.value)}
-            multiline
-            minRows={3}
-            helperText="What was said on site, and by whom. Blank if nothing was."
-          />
-          <TextField
-            label="Plan for tomorrow"
-            value={nextDayPlan}
-            onChange={(e) => setNextDayPlan(e.target.value)}
-            multiline
-            minRows={3}
-          />
-        </Stack>
-      )}
-
-      {/*
-        Said where the button is, not only where the camera is. A supervisor sees both on one
-        step; an engineer writing the whole report himself is standing on the observations
-        step when he hands it over, three scrolls away from the photograph card, and a
-        disabled button with no sentence beside it reads as a broken screen.
-      */}
       {onLastStep && !handedOver && photographMissing && (
         <Alert severity="warning">
           The day cannot be handed over without a photograph of the site. Add at least one on
@@ -1141,33 +1207,25 @@ export function DprWizardPage() {
       <Divider />
 
       <Stack direction="row" spacing={2} justifyContent="space-between">
-        <Button disabled={activeStep === 0} onClick={() => setStep((s) => s - 1)}>
+        <Button disabled={activeStep === 0 || !canMove} onClick={() => void goTo(activeStep - 1)}>
           Back
         </Button>
         <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
           {!onLastStep && (
             <Button
               variant="contained"
-              onClick={() => setStep((s) => s + 1)}
-              disabled={blocked}
+              onClick={() => void goTo(activeStep + 1)}
+              disabled={!canMove}
             >
-              Next
+              {movingNow ? 'Saving…' : 'Next'}
             </Button>
           )}
           {onLastStep && (
             <>
-              <Button
-                variant="outlined"
-                onClick={() => void saveDraftWithPhotos()}
-                disabled={busy || blocked || !siteId || causeMissing}
-              >
-                {handedOver && !canVerify ? 'Save the correction' : 'Save draft'}
-              </Button>
               {/*
-                The two ends of the report, and only one of them is on screen at a time. The
-                supervisor hands over what the day was; the engineer, holding a report that
-                was handed to him, signs it — and signing is what claims the measured lines
-                against the contract, so the button says how many.
+                The one button on the report that changes its state. The supervisor hands over
+                what the day was; the engineer, holding a report handed to him, signs it — and
+                signing is what claims the measured lines against the contract.
               */}
               {!handedOver && (
                 <Button
@@ -1175,7 +1233,7 @@ export function DprWizardPage() {
                   onClick={() => void saveAndSubmit()}
                   disabled={busy || blocked || !siteId || causeMissing || photographMissing}
                 >
-                  {canVerify ? 'Send for signature' : 'Submit'}
+                  Hand over
                 </Button>
               )}
               {handedOver && canVerify && (
@@ -1193,9 +1251,7 @@ export function DprWizardPage() {
                     onClick={() => void saveAndSign()}
                     disabled={busy || !siteId}
                   >
-                    {measuredLines > 0
-                      ? `Sign and claim ${measuredLines} line(s)`
-                      : 'Sign the report'}
+                    Sign
                   </Button>
                 </>
               )}
@@ -1203,6 +1259,11 @@ export function DprWizardPage() {
           )}
         </Stack>
       </Stack>
+      {onLastStep && handedOver && canVerify && measuredLines > 0 && (
+        <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'right', mt: -1 }}>
+          Signing claims {measuredLines} measured line(s) against the contract.
+        </Typography>
+      )}
 
       <Dialog open={sendingBack} onClose={() => setSendingBack(false)} fullWidth maxWidth="sm">
         <DialogTitle>Send this report back</DialogTitle>
@@ -1752,43 +1813,5 @@ function Figure({ label, value }: { label: string; value: string }) {
       </Typography>
       <Typography fontWeight={600}>{value}</Typography>
     </Box>
-  );
-}
-
-/**
- * Where material goes now.
- *
- * <p>The day step used to carry two short lists for receiving and issuing, and they were the
- * wrong shape for what they were recording. A delivery has a challan behind it, a supplier, an
- * invoice number, a rate the office puts on days later, and two photographs somebody has to
- * take while the lorry is still at the gate; a card built for a quick line got deliveries typed
- * from memory in the evening with no paper behind them.</p>
- *
- * <p>Links rather than silence. The man reading this step is the man who has the delivery to
- * enter, and a step that simply stopped offering it would read as a step that no longer wanted
- * to know. Nothing is lost from the report: the material half of the day is read from the
- * store's ledger when the report is downloaded, so a lorry booked in at ten at night against a
- * report verified at six still prints on it.</p>
- */
-function MaterialElsewhere() {
-  return (
-    <Paper elevation={0} sx={{ p: 2, border: 1, borderColor: 'divider' }}>
-      <Stack spacing={1}>
-        <Typography fontWeight={600}>Material</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Deliveries and issues are entered on their own screens, where the challan, the supplier
-          and the photographs belong. What the store records for this day is read back onto the
-          report when it is downloaded, whenever it was entered.
-        </Typography>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button component={Link} to="/inventory/receive" size="small" variant="outlined">
-            Receive material
-          </Button>
-          <Button component={Link} to="/inventory/issue" size="small" variant="outlined">
-            Issue material
-          </Button>
-        </Stack>
-      </Stack>
-    </Paper>
   );
 }

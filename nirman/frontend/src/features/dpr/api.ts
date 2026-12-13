@@ -438,38 +438,6 @@ export function useStores(siteId: string | undefined) {
   });
 }
 
-/**
- * The heads an expense can be booked against.
- *
- * <p>Narrowed to the leaves. "Material" and "Labour" are headings that group the real heads
- * and booking against one loses the distinction the costing rules turn on — a labour payment
- * settles a wage already counted through attendance, and a material purchase is inventory
- * rather than cost. A heading answers neither question.</p>
- *
- * <p>Leaf by structure rather than by "has a parent", so an organisation with a flat list
- * keeps every one of its heads instead of a picker with nothing in it.</p>
- */
-export function useExpenseCategories() {
-  return useQuery({
-    queryKey: ['expense-categories'],
-    queryFn: async () => {
-      const all = (
-        await apiClient.get<ExpenseCategory[]>('/expense-categories')
-      ).data;
-      const parents = new Set(all.map((category) => category.parentId).filter(Boolean));
-      return all.filter((category) => !parents.has(category.id));
-    },
-    staleTime: REFERENCE_STALE_TIME,
-  });
-}
-
-interface ExpenseCategory {
-  id: string;
-  code: string;
-  name: string;
-  parentId?: string;
-}
-
 /*
   The two hooks that booked a delivery and an issue from the daily report used to sit here.
   They are gone with the card that called them: material is entered on /inventory/receive and
@@ -477,22 +445,6 @@ interface ExpenseCategory {
   is not poorer for it — its material half is read from the store's ledger when it is
   downloaded, whenever the lorry actually turned up.
 */
-
-export function useAddExpense() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: {
-      id: string;
-      siteId: string;
-      expenseDate: string;
-      categoryId: string;
-      description: string;
-      amountBeforeTax: number;
-      gstPercent: number;
-    }) => (await apiClient.post('/expenses', input)).data,
-    onSuccess: () => invalidateDay(queryClient),
-  });
-}
 
 /**
  * A photograph of the day's work, in two calls: the file into storage, then the link onto
@@ -523,13 +475,3 @@ export function useAttachDprPhoto() {
   });
 }
 
-/**
- * One place to say what a day's entry invalidates. The prefill above all — it is the whole
- * reason the supervisor can see that what he just typed arrived.
- */
-function invalidateDay(queryClient: ReturnType<typeof useQueryClient>): void {
-  void queryClient.invalidateQueries({ queryKey: ['dprs', 'prefill'] });
-  void queryClient.invalidateQueries({ queryKey: ['inventory'] });
-  void queryClient.invalidateQueries({ queryKey: ['expenses'] });
-  void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-}

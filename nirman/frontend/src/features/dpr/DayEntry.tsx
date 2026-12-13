@@ -20,10 +20,7 @@ import {
 } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { apiErrorDetail } from '../../shared/apiClient';
-import { ReferenceNotice } from '../../shared/ReferenceNotice';
 import {
-  useAddExpense,
-  useExpenseCategories,
   useLabourCounts,
   useLabourSuppliers,
   useSaveLabourCounts,
@@ -428,111 +425,10 @@ export function OutsourcedLabourCard({ siteId, date, locked, onSaved }: DaySecti
 // in at ten at night against a report verified at six still prints on it.
 
 // ------------------------------------------------------------------ spending
-
-/**
- * A bill paid at site. It goes into the approvals queue like any other expense — the
- * supervisor records what he spent, and somebody else says whether the company accepts it.
- */
-export function ExpenseCard({ siteId, date, locked, onSaved }: DaySectionProps) {
-  const categories = useExpenseCategories();
-  const add = useAddExpense();
-  const [categoryId, setCategoryId] = useState('');
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-
-  if (locked) {
-    return null;
-  }
-
-  async function submit() {
-    setError(null);
-    setDone(null);
-    try {
-      await add.mutateAsync({
-        id: crypto.randomUUID(),
-        siteId,
-        expenseDate: date,
-        categoryId,
-        description,
-        amountBeforeTax: Number(amount),
-        gstPercent: 0,
-      });
-      setCategoryId('');
-      setDescription('');
-      setAmount('');
-      setOpen(false);
-      setDone('Booked. It goes to the office for approval.');
-      onSaved();
-    } catch (caught) {
-      setError(apiErrorDetail(caught));
-    }
-  }
-
-  return (
-    <Card
-      title="Money spent today"
-      hint="Small purchases and payments made at site. Anything with a bill is better entered on the expense screen, where the photograph goes with it."
-    >
-      {error && <Alert severity="error">{error}</Alert>}
-      {done && <Alert severity="success">{done}</Alert>}
-      <ReferenceNotice query={categories} what="expense heads" />
-
-      {!open && (
-        <Button startIcon={<AddIcon />} onClick={() => setOpen(true)} sx={{ alignSelf: 'flex-start' }}>
-          Add spending
-        </Button>
-      )}
-
-      {open && (
-        <Stack spacing={1.5}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-            <TextField
-              select
-              size="small"
-              label="What for"
-              value={categoryId}
-              onChange={(event) => setCategoryId(event.target.value)}
-              sx={{ minWidth: 200 }}
-            >
-              {(categories.data ?? []).map((category) => (
-                <MenuItem key={category.id} value={category.id}>
-                  {category.name}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              size="small"
-              type="number"
-              label="Amount"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              sx={{ maxWidth: 160 }}
-            />
-          </Stack>
-          <TextField
-            size="small"
-            label="Description"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-          <Stack direction="row" spacing={1.5}>
-            <Button
-              variant="outlined"
-              onClick={submit}
-              disabled={add.isPending || !categoryId || !description || !(Number(amount) > 0)}
-            >
-              Book it
-            </Button>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-          </Stack>
-        </Stack>
-      )}
-    </Card>
-  );
-}
+//
+// The quick bill card that sat here is gone: the report's Expenses step opens the full expense
+// form, with the bill photograph and the deposit, so a bill typed from the report is the same
+// record as one typed from the Expenses tab.
 
 // ------------------------------------------------------------------ photographs
 
