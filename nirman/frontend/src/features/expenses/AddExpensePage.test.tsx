@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../../app/queryClient';
 import { offlineDb } from '../../offline/db';
 import { AddExpensePage } from './AddExpensePage';
+import type { EmbedProps } from '../../shared/embed';
 import type {
   Expense,
   ExpenseCategory,
@@ -79,13 +80,13 @@ const NO_EXPENSES: PageResponse<Expense> = {
  * The `client` seam exists for the offline case at the bottom of this file: that one has to
  * run against the app's own query defaults, because what it is checking is one of them.
  */
-function renderPage(client?: QueryClient) {
+function renderPage(client?: QueryClient, embed?: EmbedProps) {
   const queryClient =
     client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <AddExpensePage />
+        <AddExpensePage embed={embed} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -701,5 +702,42 @@ describe('AddExpensePage', () => {
 
     expect(screen.queryByText(/of site cash/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The company owes you/)).not.toBeInTheDocument();
+  });
+  describe('inside the daily report', () => {
+    const EMBED = { siteId: 'site-b', date: '2026-12-10' };
+
+    it("books against the report's site and date, not the selected site", async () => {
+      const onDone = vi.fn();
+      const user = userEvent.setup({ delay: null });
+      renderPage(undefined, { ...EMBED, onDone });
+      await screen.findByRole('combobox', { name: 'What kind' });
+
+      await user.click(screen.getByRole('combobox', { name: 'What kind' }));
+      await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
+      await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
+      await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '400');
+      await user.click(screen.getByRole('button', { name: 'Save as draft' }));
+
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      const [url, body] = post.mock.calls[0] as [string, { siteId: string; expenseDate: string }];
+      expect(url).toBe('/expenses');
+      expect(body.siteId).toBe('site-b');
+      expect(body.expenseDate).toBe('2026-12-10');
+    });
+
+    it('hides the site and date pickers when embedded', async () => {
+      renderPage(undefined, { ...EMBED, onDone: vi.fn() });
+      await screen.findByRole('combobox', { name: 'What kind' });
+      expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Spent on')).not.toBeInTheDocument();
+    });
+
+    it('shows no list of earlier bills when embedded', async () => {
+      mockGets(returnedExpense());
+      renderPage(undefined, { ...EMBED, onDone: vi.fn() });
+      await screen.findByRole('combobox', { name: 'What kind' });
+      expect(screen.queryByText('Your recent expenses')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Correct it' })).not.toBeInTheDocument();
+    });
   });
 });

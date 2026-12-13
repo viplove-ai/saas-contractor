@@ -13,6 +13,7 @@ import {
 import { useMemo, useState } from 'react';
 import { apiErrorDetail } from '../../shared/apiClient';
 import { formatAmount } from '../../shared/formatters';
+import type { EmbedProps } from '../../shared/embed';
 import { useSelectedSite } from '../../shared/siteSelection';
 import { ReferenceNotice } from '../../shared/ReferenceNotice';
 import { StatusChip, type RecordStatus } from '../../shared/StatusChip';
@@ -54,9 +55,9 @@ function today(): string {
  * from sending: an expense sits as a draft until somebody submits it, so a wrong figure
  * costs a correction on screen rather than an approval somebody has to chase back.</p>
  */
-export function AddExpensePage() {
+export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {}) {
   const { hasPermission } = useAuth();
-  const [expenseDate, setExpenseDate] = useState(today());
+  const [expenseDate, setExpenseDate] = useState(embed?.date ?? today());
   const [categoryId, setCategoryId] = useState('');
   /** What he called it, when the taxonomy has no head for what the money went on. */
   const [otherName, setOtherName] = useState('');
@@ -104,7 +105,9 @@ export function AddExpensePage() {
   const [revisionReason, setRevisionReason] = useState('');
 
   const sites = useSites();
-  const [siteId, setSiteId] = useSelectedSite(sites.data);
+  const [selectedSiteId, setSiteId] = useSelectedSite(sites.data);
+  // Inside the daily report the site is the report's, whatever the app has selected.
+  const siteId = embed?.siteId ?? selectedSiteId;
   const categories = useExpenseCategories();
   const nameCategory = useNameExpenseCategory();
   const create = useCreateExpense();
@@ -112,7 +115,8 @@ export function AddExpensePage() {
   const reopen = useReviseExpense();
   const attachBill = useAttachBill();
   const submit = useSubmitExpense();
-  const mine = useExpenses(siteId || undefined, '' as ExpenseWorkflow | '');
+  // The list of earlier bills is this screen's own; the report lists the day instead.
+  const mine = useExpenses(embed ? undefined : siteId || undefined, '' as ExpenseWorkflow | '');
 
   const canSubmit = hasPermission('expense:create');
   const canNameHead = hasPermission('masterdata:provisional:head');
@@ -336,6 +340,7 @@ export function AddExpensePage() {
           // A new id for the next bill. Reusing this one would make the second expense a
           // replay of the first and the server would answer with the first one back.
           setExpenseId(crypto.randomUUID());
+          embed?.onDone();
         },
         onError: (error) => setCandidates(duplicateCandidates(error)),
       },
@@ -344,7 +349,9 @@ export function AddExpensePage() {
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h1">{editing ? 'Correct the expense' : 'Add expense'}</Typography>
+      {!embed && (
+        <Typography variant="h1">{editing ? 'Correct the expense' : 'Add expense'}</Typography>
+      )}
 
       {/*
         What the office actually said, at the top of the form that answers it. A supervisor
@@ -397,31 +404,35 @@ export function AddExpensePage() {
       <FloatStrip siteId={siteId} />
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField
-          select
-          label="Site"
-          value={siteId}
-          onChange={(e) => setSiteId(e.target.value)}
-          // An expense does not move site: the site is what scoped every approval already
-          // taken on it. Changing it is booking a different expense, and the screen above
-          // does that.
-          disabled={Boolean(editing)}
-          helperText={editing ? 'An expense stays at the site it was booked to' : undefined}
-          sx={{ minWidth: 200 }}
-        >
-          {(sites.data ?? []).map((site) => (
-            <MenuItem key={site.id} value={site.id}>
-              {site.code} — {site.name}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="Spent on"
-          type="date"
-          value={expenseDate}
-          onChange={(e) => setExpenseDate(e.target.value)}
-          InputLabelProps={{ shrink: true }}
-        />
+        {!embed && (
+          <>
+          <TextField
+            select
+            label="Site"
+            value={siteId}
+            onChange={(e) => setSiteId(e.target.value)}
+            // An expense does not move site: the site is what scoped every approval already
+            // taken on it. Changing it is booking a different expense, and the screen above
+            // does that.
+            disabled={Boolean(editing)}
+            helperText={editing ? 'An expense stays at the site it was booked to' : undefined}
+            sx={{ minWidth: 200 }}
+          >
+            {(sites.data ?? []).map((site) => (
+              <MenuItem key={site.id} value={site.id}>
+                {site.code} — {site.name}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            label="Spent on"
+            type="date"
+            value={expenseDate}
+            onChange={(e) => setExpenseDate(e.target.value)}
+            InputLabelProps={{ shrink: true }}
+          />
+          </>
+        )}
         <Stack spacing={1} sx={{ flexGrow: 1, minWidth: 220 }}>
           <TextField
             select
@@ -683,104 +694,108 @@ export function AddExpensePage() {
         )}
       </Stack>
 
-      <Divider sx={{ pt: 2 }} />
+      {!embed && (
+        <>
+          <Divider sx={{ pt: 2 }} />
 
-      <Typography variant="h2" sx={{ fontSize: '1.25rem' }}>
-        Your recent expenses
-      </Typography>
-      {submit.isError && <Alert severity="error">{apiErrorDetail(submit.error)}</Alert>}
-      {mine.data?.content.length === 0 && (
-        <Typography color="text.secondary">Nothing booked at this site yet.</Typography>
-      )}
+          <Typography variant="h2" sx={{ fontSize: '1.25rem' }}>
+            Your recent expenses
+          </Typography>
+          {submit.isError && <Alert severity="error">{apiErrorDetail(submit.error)}</Alert>}
+          {mine.data?.content.length === 0 && (
+            <Typography color="text.secondary">Nothing booked at this site yet.</Typography>
+          )}
 
-      <Stack spacing={1}>
-        {(mine.data?.content ?? []).map((expense) => (
-          <Paper key={expense.id} elevation={0} sx={{ p: 1.5, border: 1, borderColor: 'divider' }}>
-            <Stack
-              direction={{ xs: 'column', sm: 'row' }}
-              spacing={1.5}
-              justifyContent="space-between"
-              alignItems={{ sm: 'center' }}
-            >
-              <div>
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                  <Typography fontWeight={600}>{expense.expenseNumber}</Typography>
-                  <StatusChip status={chipStatus(expense.workflowStatus)} />
-                  {/*
-                    Only once somebody has decided. Before that the row is carrying its head's
-                    proposal, and a label saying "Company expense" on a bill nobody has looked
-                    at yet is the screen answering a question on the approver's behalf.
-                  */}
-                  {expense.allocatedAt && <AllocationChip expense={expense} />}
-                </Stack>
-                <Typography variant="body2" color="text.secondary">
-                  {expense.expenseDate} · {expense.categoryName} ·{' '}
-                  {formatAmount(expense.totalAmount)}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {expense.description}
-                </Typography>
-                {expense.pendingWithRole && (
-                  <Typography variant="body2" color="text.secondary">
-                    Waiting with the {expense.pendingWithRole.toLowerCase()}
-                  </Typography>
-                )}
-                {expense.rejectionReason && (
-                  <Typography variant="body2" color="error.main">
-                    {expense.rejectionReason}
-                  </Typography>
-                )}
-              </div>
-              {/*
-                Both answers to a row the office sent back, side by side. Sending it again
-                unchanged is the right move when nothing was wrong with the expense — the
-                approver had a question and it was answered on the telephone — and correcting
-                it is the right move the rest of the time. Offering only the first is what left
-                a rejected expense with nowhere to go but a second identical submission.
-              */}
-              {canSubmit && isSendable(expense.workflowStatus) && (
-                <Stack direction="row" spacing={1}>
-                  <Button
-                    variant="outlined"
-                    disabled={correcting || editing?.id === expense.id}
-                    onClick={() => openForCorrection(expense)}
-                    sx={{ minHeight: 48 }}
-                  >
-                    {editing?.id === expense.id ? 'Correcting above' : 'Correct it'}
-                  </Button>
-                  <Button
-                    variant="contained"
-                    color="secondary"
-                    disabled={submit.isPending}
-                    onClick={() => submit.mutate(expense.id)}
-                    sx={{ minHeight: 48 }}
-                  >
-                    Send for approval
-                  </Button>
-                </Stack>
-              )}
-              {/*
-                And the row that has already been through. Until now a mistyped figure that
-                had been approved had one answer — telephone the office — because voiding it
-                and booking a replacement gives the bill a second number and leaves the
-                supplier's paper disagreeing with the system. Offered only while nothing has
-                been paid against it: after that the answer really is a void, and the server
-                says so in those words.
-              */}
-              {canSubmit && expense.workflowStatus === 'APPROVED' && expense.paidAmount === 0 && (
-                <Button
-                  variant="outlined"
-                  disabled={correcting || editing?.id === expense.id}
-                  onClick={() => openForCorrection(expense)}
-                  sx={{ minHeight: 48 }}
+          <Stack spacing={1}>
+            {(mine.data?.content ?? []).map((expense) => (
+              <Paper key={expense.id} elevation={0} sx={{ p: 1.5, border: 1, borderColor: 'divider' }}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1.5}
+                  justifyContent="space-between"
+                  alignItems={{ sm: 'center' }}
                 >
-                  {editing?.id === expense.id ? 'Re-opening above' : 'Re-open to correct'}
-                </Button>
-              )}
-            </Stack>
-          </Paper>
-        ))}
-      </Stack>
+                  <div>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Typography fontWeight={600}>{expense.expenseNumber}</Typography>
+                      <StatusChip status={chipStatus(expense.workflowStatus)} />
+                      {/*
+                        Only once somebody has decided. Before that the row is carrying its head's
+                        proposal, and a label saying "Company expense" on a bill nobody has looked
+                        at yet is the screen answering a question on the approver's behalf.
+                      */}
+                      {expense.allocatedAt && <AllocationChip expense={expense} />}
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary">
+                      {expense.expenseDate} · {expense.categoryName} ·{' '}
+                      {formatAmount(expense.totalAmount)}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {expense.description}
+                    </Typography>
+                    {expense.pendingWithRole && (
+                      <Typography variant="body2" color="text.secondary">
+                        Waiting with the {expense.pendingWithRole.toLowerCase()}
+                      </Typography>
+                    )}
+                    {expense.rejectionReason && (
+                      <Typography variant="body2" color="error.main">
+                        {expense.rejectionReason}
+                      </Typography>
+                    )}
+                  </div>
+                  {/*
+                    Both answers to a row the office sent back, side by side. Sending it again
+                    unchanged is the right move when nothing was wrong with the expense — the
+                    approver had a question and it was answered on the telephone — and correcting
+                    it is the right move the rest of the time. Offering only the first is what left
+                    a rejected expense with nowhere to go but a second identical submission.
+                  */}
+                  {canSubmit && isSendable(expense.workflowStatus) && (
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        variant="outlined"
+                        disabled={correcting || editing?.id === expense.id}
+                        onClick={() => openForCorrection(expense)}
+                        sx={{ minHeight: 48 }}
+                      >
+                        {editing?.id === expense.id ? 'Correcting above' : 'Correct it'}
+                      </Button>
+                      <Button
+                        variant="contained"
+                        color="secondary"
+                        disabled={submit.isPending}
+                        onClick={() => submit.mutate(expense.id)}
+                        sx={{ minHeight: 48 }}
+                      >
+                        Send for approval
+                      </Button>
+                    </Stack>
+                  )}
+                  {/*
+                    And the row that has already been through. Until now a mistyped figure that
+                    had been approved had one answer — telephone the office — because voiding it
+                    and booking a replacement gives the bill a second number and leaves the
+                    supplier's paper disagreeing with the system. Offered only while nothing has
+                    been paid against it: after that the answer really is a void, and the server
+                    says so in those words.
+                  */}
+                  {canSubmit && expense.workflowStatus === 'APPROVED' && expense.paidAmount === 0 && (
+                    <Button
+                      variant="outlined"
+                      disabled={correcting || editing?.id === expense.id}
+                      onClick={() => openForCorrection(expense)}
+                      sx={{ minHeight: 48 }}
+                    >
+                      {editing?.id === expense.id ? 'Re-opening above' : 'Re-open to correct'}
+                    </Button>
+                  )}
+                </Stack>
+              </Paper>
+            ))}
+          </Stack>
+        </>
+      )}
     </Stack>
   );
 }
