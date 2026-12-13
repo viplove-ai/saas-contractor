@@ -725,6 +725,28 @@ describe('AddExpensePage', () => {
       expect(body.expenseDate).toBe('2026-12-10');
     });
 
+    it('stays open and says so when the bill is kept on the phone for want of signal', async () => {
+      const onLine = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine');
+      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+      try {
+        const onDone = vi.fn();
+        const user = userEvent.setup({ delay: null });
+        renderPage(undefined, { ...EMBED, onDone });
+        await screen.findByRole('combobox', { name: 'What kind' });
+        await user.click(screen.getByRole('combobox', { name: 'What kind' }));
+        await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
+        await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
+        await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '400');
+        await user.click(screen.getByRole('button', { name: 'Save as draft' }));
+
+        expect(await screen.findByText(/saved\s+on this phone/)).toBeInTheDocument();
+        expect(onDone).not.toHaveBeenCalled();
+      } finally {
+        await offlineDb.drafts.clear();
+        if (onLine) Object.defineProperty(window.navigator, 'onLine', onLine);
+      }
+    });
+
     it('hides the site and date pickers when embedded', async () => {
       renderPage(undefined, { ...EMBED, onDone: vi.fn() });
       await screen.findByRole('combobox', { name: 'What kind' });

@@ -328,7 +328,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
         },
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           setDescription('');
           setBillNumber('');
           setAmountBeforeTax('');
@@ -340,7 +340,11 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
           // A new id for the next bill. Reusing this one would make the second expense a
           // replay of the first and the server would answer with the first one back.
           setExpenseId(crypto.randomUUID());
-          embed?.onDone();
+          // Kept on the phone for want of signal: the form stays open so the note saying so is
+          // read — the day's list is the server's and will not show it until it has gone.
+          if (result.outcome === 'SENT') {
+            embed?.onDone();
+          }
         },
         onError: (error) => setCandidates(duplicateCandidates(error)),
       },

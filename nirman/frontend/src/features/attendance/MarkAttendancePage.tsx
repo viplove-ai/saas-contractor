@@ -50,6 +50,9 @@ type Draft = MarkDraft & { id: string };
  * And nothing is sent until Save, so a tap on the wrong row costs a correction on screen
  * rather than a round trip.</p>
  */
+/** Marks the server turned down, said in words so the report can keep him on the step. */
+export class MusterRefusal extends Error {}
+
 /** What the daily report holds on to when it shows the muster as one of its steps. */
 export interface MusterHandle {
   /** Saves the marks not yet sent; resolves at once when there are none. */
@@ -175,11 +178,21 @@ function MusterRoll(
     () => ({
       async flush() {
         if (locked || drafts.size === 0 || lastFlushed.current === drafts) return;
-        await save.mutateAsync(drafts);
+        const outcome = await save.mutateAsync(drafts);
+        // A batch the server took with some rows turned down is not a saved muster: the
+        // step is about to close, and the warning below would close with it unread.
+        if (outcome.outcome === 'SENT') {
+          const refused = outcome.result.outcomes.filter((one) => one.outcome === 'REJECTED');
+          if (refused.length > 0) {
+            throw new MusterRefusal(
+              refused.map((one) => `${nameFor(entries, one.workerId)} — ${one.reason}`).join('; '),
+            );
+          }
+        }
         lastFlushed.current = drafts;
       },
     }),
-    [locked, drafts, save],
+    [locked, drafts, save, entries],
   );
 
   const saved = save.data;

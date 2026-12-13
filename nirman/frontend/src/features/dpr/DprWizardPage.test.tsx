@@ -424,6 +424,17 @@ describe('DprWizardPage', () => {
     expect(await screen.findByText(/No signal/)).toBeInTheDocument();
   });
 
+  it('can be moved through when the day could not be read for want of signal', async () => {
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === '/dprs/prefill'
+        ? Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK'))
+        : answer(url, ...rest),
+    );
+    renderPage();
+    await ready();
+  });
+
   it('stays on the step when the server refuses the save', async () => {
     const user = userEvent.setup({ delay: null });
     post.mockRejectedValueOnce(refusal(409, 'Somebody else changed this report'));

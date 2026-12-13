@@ -418,6 +418,27 @@ describe('MarkAttendancePage', () => {
       expect(screen.getByRole('button', { name: 'Send for verification' })).toBeInTheDocument();
     });
 
+    it('refuses to call the marks saved when the server turned some of them down', async () => {
+      post.mockResolvedValue({
+        data: {
+          accepted: 0,
+          unchanged: 0,
+          rejected: 1,
+          outcomes: [
+            { id: 'x', workerId: 'w1', outcome: 'REJECTED', reason: 'Already marked at KSN-B.' },
+          ],
+        },
+      });
+      const ref = createRef<MusterHandle>();
+      const user = userEvent.setup({ delay: null });
+      renderEmbedded(ref);
+      await screen.findByText('Karam Singh');
+      const karamRow = screen.getByText('Karam Singh').closest('.MuiPaper-root') as HTMLElement;
+      await user.click(within(karamRow).getByRole('button', { name: 'P' }));
+
+      await expect(ref.current!.flush()).rejects.toThrow(/Karam Singh — Already marked at KSN-B/);
+    });
+
     it('flush does nothing with no marks', async () => {
       const ref = createRef<MusterHandle>();
       renderEmbedded(ref);

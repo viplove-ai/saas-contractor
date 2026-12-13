@@ -32,7 +32,11 @@ import { DeleteRecordDialog } from '../../shared/DeleteRecordDialog';
 import { RecordTable, type RecordColumn } from '../../shared/RecordTable';
 import { useSelectedSite } from '../../shared/siteSelection';
 import { StatusChip } from '../../shared/StatusChip';
-import { MarkAttendancePage, type MusterHandle } from '../attendance/MarkAttendancePage';
+import {
+  MarkAttendancePage,
+  MusterRefusal,
+  type MusterHandle,
+} from '../attendance/MarkAttendancePage';
 import { useAuth } from '../auth/AuthContext';
 import { usePickItems, useWorkDay } from '../worklog/api';
 import { WorkDoneStep, type Measuring } from '../worklog/WorkDoneStep';
@@ -751,7 +755,9 @@ export function DprWizardPage() {
       setNavNote(null);
       setStep(next);
     } catch (caught) {
-      if (noAnswer(caught)) {
+      if (caught instanceof MusterRefusal) {
+        setNavError(`Some attendance marks were not saved: ${caught.message}`);
+      } else if (noAnswer(caught)) {
         setNavNote(
           'No signal. What you entered is kept on this screen and is saved the next time you'
             + ' move between steps with a signal.',
@@ -916,7 +922,10 @@ export function DprWizardPage() {
   const onLastStep = activeStep === steps.length - 1;
   // Until the day has loaded there is nothing to save it into; a lost day needs its cause
   // before it can be saved; and a draft already covering the day needs an answer first.
-  const canMove = Boolean(prefill.data) && !mustChoose && !causeMissing && !movingNow;
+  // A day that could not be read — no signal — is still walked through: what is typed is kept
+  // on screen and saved with the next move that reaches the server.
+  const dayRead = Boolean(prefill.data) || prefill.isError;
+  const canMove = dayRead && !mustChoose && !causeMissing && !movingNow;
 
   return (
     <Stack spacing={2}>
