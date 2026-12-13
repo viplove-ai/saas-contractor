@@ -101,7 +101,7 @@ describe('WorkDoneStep', () => {
     // Suresh is already half a day on another item: no full day is offered for him.
     expect(screen.getAllByRole('button', { name: 'Full day' })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText('4.1 recorded.')).toBeInTheDocument();
 
     expect(saved[0]).toMatchObject({
@@ -123,7 +123,7 @@ describe('WorkDoneStep', () => {
     renderStep();
     fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
     fireEvent.click(screen.getByText('Earthwork in excavation'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await screen.findByText('2.1 recorded.');
     expect(saved[0]!.reportedQuantity).toBeNull();
   });
@@ -133,5 +133,13 @@ describe('WorkDoneStep', () => {
     renderStep();
     expect(screen.queryByRole('button', { name: /Add the first item/ })).not.toBeInTheDocument();
     expect(screen.getByText(/signed, so its work is claimed/)).toBeInTheDocument();
+  });
+  it('has no Save item button, only Done and Discard', () => {
+    renderStep();
+    fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
+    fireEvent.click(screen.getByText('PCC 1:4:8 in foundation'));
+    expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import AddIcon from '@mui/icons-material/Add';
+import CheckIcon from '@mui/icons-material/Check';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import SearchIcon from '@mui/icons-material/Search';
 import {
@@ -177,12 +178,14 @@ export function WorkItemEditor({
           color="secondary"
           disabled={readOnly || save.isPending || quantityInvalid || duplicateTrade}
           onClick={() => void submit()}
+          startIcon={<CheckIcon />}
           sx={{ minHeight: 48 }}
         >
-          Save item
+          {/* Done saves: the report has no Save button anywhere, and this is no exception. */}
+          Done
         </Button>
         <Button onClick={onCancel} sx={{ minHeight: 48 }}>
-          Cancel
+          Discard
         </Button>
         {save.isPending && <CircularProgress size={22} />}
         <Box sx={{ flexGrow: 1 }} />
