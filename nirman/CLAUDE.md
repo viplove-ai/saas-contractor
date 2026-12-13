@@ -253,6 +253,28 @@ if the tests pass:
   stops a supervisor's save, sending an empty work list because his screen has no work step, from
   deleting lines the engineer put on a report he sent back. The "a report that says nothing"
   check sits on `decide` rather than `submit`: nobody has written the work half at handover time.
+- **Work is recorded by item, and the supervisor's quantity is a report, never a claim.**
+  `work_logs` (V66, docs/11) ties one contract item at one site on one day to how much was done
+  and who did it. It is entered on the **first step of the daily report** ("Work done",
+  `worklog/WorkDoneStep`), for the supervisor and the engineer alike — there is no separate
+  screen, and each item saves to the log the moment it is done, so the step can be filled in
+  through the day on a draft nobody has saved. It relaxes the two-author rule above in exactly
+  one place: a `dpr:draft` holder writes a **`reported_quantity`** on a log — never the
+  report's work line. The engineer reads the same list with a **Measured** box against each
+  item, starting at the reported figure; what is in that box is the report's work line and is
+  what his signature claims, so the signature is still the only act that claims. His separate
+  free-text work step is gone; lines on older reports with no log are listed under the logged
+  items. **A log is not attendance**: the
+  men offered are the day's live marks (`LabourLookup.paidMarks`), and `work_log_labour` only
+  divides a man's day between items — his shares across the day's logs may not exceed his mark
+  (PRESENT 1, HALF_DAY ½), checked in `WorkLogService` because the rule spans three tables. A
+  man on the roll and on no item is shown on Today and never refused (a watchman works on no
+  item). An outsourced site records men per trade (`work_log_trade_counts`) instead. One log
+  per site, day and item (`uq_work_log_item_day`); logs close once the day's report is
+  `VERIFIED` (`DprLookup.signedOn`). Material is issued through the ordinary issue screen with
+  the item preset (`/inventory/issue?item=`), so stock still moves only through the ledger.
+  Nothing here stores money: labour cost per item is derived on read. **No new permission** —
+  writing what the day was is `dpr:draft`.
 - **A report is handed over with a photograph on it, or not at all.** Every other figure on the
   supervisor's half could in principle be reconstructed from another register — the muster has
   the men, the store has the lorry, the bill book has the cartage. A picture of the work face
@@ -1014,6 +1036,11 @@ from `verified_by`, and `ck_dpr_decided_by` is restated over them); and on
 a withdrawal points at, with `uq_boq_entry_dpr_item` rebuilt per revision and
 `uq_boq_entry_reversal` keeping a withdrawal to one per claim. **No new permission** — see the
 rule above.
+
+`V66` is work recorded by item: `work_logs` (with a nullable `reported_quantity` — null is
+not zero, a day of shuttering produces nothing measurable), `work_log_labour` (a named man's
+`day_share`, 0 < share ≤ 1) and `work_log_trade_counts`. It writes no attendance, no stock and
+no measurement-book row. **No new permission** — see the rule above.
 
 `V60` is the member's own signature: `users.signature_attachment_id`, nullable, the file in
 `attachments` claimed to the user id. **No new permission** — see the rule above for why nobody

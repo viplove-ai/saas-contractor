@@ -5,7 +5,6 @@ import {
   AlertTitle,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -24,7 +23,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiErrorDetail } from '../../shared/apiClient';
 import { formatAmount, formatHours, formatQuantity } from '../../shared/formatters';
@@ -33,9 +32,10 @@ import { RecordTable, type RecordColumn } from '../../shared/RecordTable';
 import { useSelectedSite } from '../../shared/siteSelection';
 import { StatusChip } from '../../shared/StatusChip';
 import { useAuth } from '../auth/AuthContext';
+import { usePickItems, useWorkDay } from '../worklog/api';
+import { WorkDoneStep, type Measuring } from '../worklog/WorkDoneStep';
 import {
   useAttachDprPhoto,
-  useBoqItems,
   useCreateDpr,
   useDecideDpr,
   useDeleteDpr,
@@ -80,10 +80,12 @@ const OBSERVATION_STEP = 'Observations';
  * to write down, and the cause is the whole of what the report has to say.</p>
  */
 function stepsFor(canVerify: boolean, operational: boolean): string[] {
-  if (!operational || !canVerify) {
+  if (!operational) {
     return [DAY_STEP];
   }
-  return [DAY_STEP, WORK_STEP, OBSERVATION_STEP];
+  // Item first (docs/11): what was worked on, then everything else the day was. Both authors
+  // see the same item list — the supervisor reports a quantity, the engineer measures it.
+  return canVerify ? [WORK_STEP, DAY_STEP, OBSERVATION_STEP] : [WORK_STEP, DAY_STEP];
 }
 
 /** The day's men, grouped the way the muster groups them. */
@@ -177,10 +179,6 @@ function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function emptyWorkLine(): WorkLine {
-  return { key: crypto.randomUUID(), activity: '', workLocation: '', quantity: undefined };
-}
-
 /**
  * What the records already hold for the day, in the words a supervisor would use.
  *
@@ -256,7 +254,7 @@ export function DprWizardPage() {
   const [workingHoursLost, setWorkingHoursLost] = useState('');
   const [instructionsReceived, setInstructions] = useState('');
   const [nextDayPlan, setNextDayPlan] = useState('');
-  const [workLines, setWorkLines] = useState<WorkLine[]>([emptyWorkLine()]);
+  const [workLines, setWorkLines] = useState<WorkLine[]>([]);
   const [machinery, setMachinery] = useState<MachineryLine[]>([]);
   const [saved, setSaved] = useState<Dpr | null>(null);
   const [draftChoice, setDraftChoice] = useState<DraftChoice>('UNDECIDED');
@@ -279,7 +277,8 @@ export function DprWizardPage() {
   const sites = useSites();
   const [siteId, setSiteId] = useSelectedSite(sites.data);
   const prefill = usePrefill(siteId || undefined, reportDate);
-  const boqItems = useBoqItems(siteId || undefined);
+  const workDay = useWorkDay(siteId || undefined, reportDate);
+  const pickItems = usePickItems(siteId || undefined);
   const attachPhoto = useAttachDprPhoto();
   const create = useCreateDpr();
   const update = useUpdateDpr();
@@ -309,7 +308,7 @@ export function DprWizardPage() {
     setWorkingHoursLost('');
     setInstructions('');
     setNextDayPlan('');
-    setWorkLines([emptyWorkLine()]);
+    setWorkLines([]);
     setMachinery([]);
     setPhotos([]);
     setPhotoError(null);
@@ -328,9 +327,7 @@ export function DprWizardPage() {
     setInstructions(report.instructionsReceived ?? '');
     setNextDayPlan(report.nextDayPlan ?? '');
     setWorkLines(
-      report.workItems.length === 0
-        ? [emptyWorkLine()]
-        : report.workItems.map((item) => ({
+      report.workItems.map((item) => ({
             key: crypto.randomUUID(),
             boqItemId: item.boqItemId,
             activity: item.activity,
@@ -478,35 +475,78 @@ export function DprWizardPage() {
     void prefill.refetch();
   }
 
-  const workItemById = useMemo(() => {
-    const map = new Map<string, { itemNumber: string; description: string }>();
-    (boqItems.data ?? []).forEach((item) => map.set(item.id, item));
-    return map;
-  }, [boqItems.data]);
-
-  function addSuggestion(boqItemId: string) {
-    const item = workItemById.get(boqItemId);
-    setWorkLines((lines) => {
-      if (lines.some((line) => line.boqItemId === boqItemId)) {
-        return lines;
-      }
-      const line: WorkLine = {
-        key: crypto.randomUUID(),
-        boqItemId,
-        activity: item?.description ?? '',
-        workLocation: '',
-        quantity: undefined,
+  /**
+   * The engineer's work lines as the signature will claim them: one per item the site logged,
+   * then anything else already on the report.
+   *
+   * <p>A logged item he has not touched carries the site's reported quantity and location, so
+   * the list he reads is the list he signs. His own figure, once typed, is kept in
+   * {@code workLines} and wins.</p>
+   */
+  function engineerLines(): WorkLine[] {
+    const logs = siteOperational ? (workDay.data?.logs ?? []) : [];
+    const fromLogs = logs.map((log): WorkLine => {
+      const own = workLines.find((line) => line.boqItemId === log.boqItemId);
+      return own ?? {
+        key: `log:${log.id}`,
+        boqItemId: log.boqItemId,
+        activity: log.description,
+        workLocation: log.workLocation ?? '',
+        quantity: log.reportedQuantity ?? undefined,
       };
-      // Replaces the blank starter row rather than sitting under it.
-      const blank = lines.findIndex((existing) => !existing.activity && !existing.boqItemId);
-      if (blank >= 0) {
-        const next = [...lines];
-        next[blank] = line;
-        return next;
-      }
-      return [...lines, line];
     });
+    const logged = new Set(logs.map((log) => log.boqItemId));
+    return [
+      ...fromLogs,
+      ...workLines.filter((line) => !line.boqItemId || !logged.has(line.boqItemId)),
+    ];
   }
+
+  function parseQuantity(value: string): number | undefined {
+    return value.trim() === '' ? undefined : Number(value);
+  }
+
+  const measuring: Measuring | undefined = canVerify
+    ? {
+        valueFor: (log) => {
+          const line = engineerLines().find((candidate) => candidate.boqItemId === log.boqItemId);
+          return line?.quantity == null || Number.isNaN(line.quantity) ? '' : String(line.quantity);
+        },
+        onChange: (log, value) =>
+          setWorkLines((lines) =>
+            lines.some((line) => line.boqItemId === log.boqItemId)
+              ? lines.map((line) =>
+                  line.boqItemId === log.boqItemId ? { ...line, quantity: parseQuantity(value) } : line,
+                )
+              : [
+                  ...lines,
+                  {
+                    key: crypto.randomUUID(),
+                    boqItemId: log.boqItemId,
+                    activity: log.description,
+                    workLocation: log.workLocation ?? '',
+                    quantity: parseQuantity(value),
+                  },
+                ],
+          ),
+        others: engineerLines()
+          .filter(
+            (line) =>
+              line.activity.trim().length > 0
+              && !(workDay.data?.logs ?? []).some((log) => log.boqItemId === line.boqItemId),
+          )
+          .map((line) => ({
+            key: line.key,
+            label: line.activity,
+            quantity: line.quantity == null || Number.isNaN(line.quantity) ? '' : String(line.quantity),
+          })),
+        onOtherChange: (key, value) =>
+          setWorkLines((lines) =>
+            lines.map((line) => (line.key === key ? { ...line, quantity: parseQuantity(value) } : line)),
+          ),
+        onOtherRemove: (key) => setWorkLines((lines) => lines.filter((line) => line.key !== key)),
+      }
+    : undefined;
 
   /**
    * The supervisor's half: what the day was, and what stood on the site while it happened.
@@ -546,7 +586,7 @@ export function DprWizardPage() {
 
   /** Only rows somebody actually typed something into. A blank starter row claims nothing. */
   function filledWorkItems(): WorkItemInput[] {
-    return workLines
+    return engineerLines()
       .filter((line) => line.activity.trim().length > 0)
       .map((line) => ({
         boqItemId: line.boqItemId || undefined,
@@ -909,7 +949,8 @@ export function DprWizardPage() {
                 setCause('');
                 setCauseNote('');
               }
-              setStep(0);
+              // Stay on this step: with work it is the second, without it the only one.
+              setStep(stepsFor(canVerify, next).indexOf(DAY_STEP));
             }}
             onCauseChange={setCause}
             onNoteChange={setCauseNote}
@@ -966,11 +1007,7 @@ export function DprWizardPage() {
           </Stack>
 
           {siteOperational && prefill.data && (
-            <PrefillStep
-              data={prefill.data}
-              onUseSuggestion={addSuggestion}
-              suggestable={canVerify}
-            />
+            <PrefillStep data={prefill.data} />
           )}
 
           {/*
@@ -1041,10 +1078,20 @@ export function DprWizardPage() {
       )}
 
       {steps[activeStep] === WORK_STEP && (
-        <WorkStep
-          lines={workLines}
-          boqItems={boqItems.data ?? []}
-          onLinesChange={setWorkLines}
+        <WorkDoneStep
+          siteId={siteId}
+          siteLabel={sites.data?.find((site) => site.id === siteId)?.name ?? ''}
+          date={reportDate}
+          day={workDay.data}
+          loading={workDay.isLoading}
+          items={pickItems.data}
+          itemsLoading={pickItems.isLoading}
+          itemsError={pickItems.isError ? apiErrorDetail(pickItems.error) : undefined}
+          charged={(prefill.data?.suggestedWorkItems ?? []).filter(
+            (item) => !item.because.includes('work recorded'),
+          )}
+          readOnly={blocked}
+          measuring={measuring}
         />
       )}
 
@@ -1431,16 +1478,7 @@ function ExistingDraftChoice({
  * the rest of the system computes — which is exactly the drift the prefill exists to prevent.
  * If a figure here is wrong, the record behind it is wrong and that is where it gets fixed.</p>
  */
-function PrefillStep({
-  data,
-  onUseSuggestion,
-  suggestable,
-}: {
-  data: DprPrefill;
-  onUseSuggestion: (boqItemId: string) => void;
-  /** Work lines are the engineer's, so only he is offered a shortcut into writing one. */
-  suggestable: boolean;
-}) {
+function PrefillStep({ data }: { data: DprPrefill }) {
   return (
     <Stack spacing={2}>
       <Paper elevation={0} sx={{ p: 2, border: 1, borderColor: 'divider' }}>
@@ -1567,137 +1605,10 @@ function PrefillStep({
 
       <Alert severity="info">{data.caveat}</Alert>
 
-      {suggestable && data.suggestedWorkItems.length > 0 && (
-        <Paper elevation={0} sx={{ p: 2, border: 1, borderColor: 'divider' }}>
-          <Typography fontWeight={600}>Worked on today, by the look of the records</Typography>
-          {/*
-            Suggestions rather than entries. Material issued against a line is evidence
-            somebody worked on it; it is not a measurement of how much got built, and only a
-            measurement may reach the measurement book.
-          */}
-          <Typography variant="body2" color="text.secondary" gutterBottom>
-            Material or labour was charged to these lines. Add the ones you measured.
-          </Typography>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-            {data.suggestedWorkItems.map((item) => (
-              <Chip
-                key={item.boqItemId}
-                label={`${item.itemNumber} · ${item.because}`}
-                onClick={() => onUseSuggestion(item.boqItemId)}
-                icon={<AddIcon />}
-                variant="outlined"
-              />
-            ))}
-          </Stack>
-        </Paper>
-      )}
     </Stack>
   );
 }
 
-function WorkStep({
-  lines,
-  boqItems,
-  onLinesChange,
-}: {
-  lines: WorkLine[];
-  boqItems: { id: string; itemNumber: string; description: string }[];
-  onLinesChange: (lines: WorkLine[]) => void;
-}) {
-  function patch(key: string, changes: Partial<WorkLine>) {
-    onLinesChange(lines.map((line) => (line.key === key ? { ...line, ...changes } : line)));
-  }
-
-  return (
-    <Stack spacing={2}>
-      <Typography fontWeight={600}>Work done</Typography>
-      {/*
-        A quantity is optional and that is deliberate. Shuttering struck, curing, a site
-        cleared — all real work, none of it a claim against a contract line. Only a measured
-        row reaches the measurement book, and only when the engineer signs.
-      */}
-      <Typography variant="body2" color="text.secondary">
-        A quantity claims work against the contract when this report is signed. Leave it blank
-        to record work without claiming it.
-      </Typography>
-
-      {lines.map((line) => (
-        <Paper key={line.key} elevation={0} sx={{ p: 2, border: 1, borderColor: 'divider' }}>
-          <Stack spacing={2}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                select
-                label="Contract item"
-                value={line.boqItemId ?? ''}
-                onChange={(e) => patch(line.key, { boqItemId: e.target.value || undefined })}
-                sx={{ minWidth: 220 }}
-                helperText="Blank for work that measures against no line"
-              >
-                <MenuItem value="">Not against a contract line</MenuItem>
-                {boqItems.map((item) => (
-                  <MenuItem key={item.id} value={item.id}>
-                    {item.itemNumber} — {item.description}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                label="Quantity"
-                type="number"
-                value={line.quantity ?? ''}
-                onChange={(e) =>
-                  patch(line.key, {
-                    quantity: e.target.value === '' ? undefined : Number(e.target.value),
-                  })
-                }
-                sx={{ maxWidth: 160 }}
-              />
-              <IconButton
-                aria-label="Remove this line"
-                onClick={() => onLinesChange(lines.filter((other) => other.key !== line.key))}
-                sx={{ width: 48, height: 48, alignSelf: 'center' }}
-              >
-                <DeleteOutlineIcon />
-              </IconButton>
-            </Stack>
-            <TextField
-              label="What was done"
-              value={line.activity}
-              onChange={(e) => patch(line.key, { activity: e.target.value })}
-              multiline
-              minRows={2}
-            />
-            <TextField
-              label="Where"
-              value={line.workLocation ?? ''}
-              onChange={(e) => patch(line.key, { workLocation: e.target.value })}
-            />
-          </Stack>
-        </Paper>
-      ))}
-
-      <Button startIcon={<AddIcon />} onClick={() => onLinesChange([...lines, emptyWorkLine()])}>
-        Add a line
-      </Button>
-    </Stack>
-  );
-}
-
-/**
- * The plant that stood on the site today, on the supervisor's step.
- *
- * <p>It used to sit under the work claimed, which put it on the wrong side of the only line
- * this report really draws. A quantity is a claim against the contract and has to come from
- * the man who signs for it; a machine's running hours are a fact about the day, billed to
- * nobody, and the man who was standing next to it is the one who knows them.</p>
- */
-/**
- * Plant on site, and — for whoever the report went to — what it is charged at.
- *
- * <p>Two people write this one table, and the two halves are disabled independently. The
- * machine and its hours are the supervisor's: he watched them happen. The rate is not his,
- * and a rate box on his screen is a number guessed at seven in the evening, so it is
- * read-only to him and to anybody looking at a report that has not been handed over.</p>
- */
 function MachineryEditor({
   lines,
   readOnly,

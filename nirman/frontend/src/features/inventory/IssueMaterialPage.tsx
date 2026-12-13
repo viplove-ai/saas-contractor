@@ -12,6 +12,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiErrorDetail } from '../../shared/apiClient';
 import { EvidencePhotoField } from '../../shared/EvidencePhotoField';
 import { formatAmount, formatQuantity } from '../../shared/formatters';
@@ -57,7 +58,9 @@ export function IssueMaterialPage() {
   const [siteId, setSiteId] = useState('');
   const [storeId, setStoreId] = useState('');
   const [issueDate, setIssueDate] = useState(today());
-  const [boqItemId, setBoqItemId] = useState('');
+  // Preset when the screen is opened from Record work for one item (docs/11, phase 1).
+  const [searchParams] = useSearchParams();
+  const [boqItemId, setBoqItemId] = useState(searchParams.get('item') ?? '');
   const [purpose, setPurpose] = useState('');
   const [issuedToName, setIssuedToName] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);

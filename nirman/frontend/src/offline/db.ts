@@ -19,7 +19,8 @@ export type DraftEntityType =
   | 'EXPENSE'
   | 'GOODS_RECEIPT'
   | 'MATERIAL_ISSUE'
-  | 'DPR';
+  | 'DPR'
+  | 'WORK_LOG';
 
 /**
  * One record per offline draft. `clientId` is generated on the device and becomes the

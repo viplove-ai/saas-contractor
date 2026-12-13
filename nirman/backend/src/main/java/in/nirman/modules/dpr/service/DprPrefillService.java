@@ -9,6 +9,7 @@ import in.nirman.modules.dpr.api.dto.DprDtos.MaterialPrefill;
 import in.nirman.modules.dpr.api.dto.DprDtos.OutsourcedLine;
 import in.nirman.modules.dpr.api.dto.DprDtos.OutsourcedPrefill;
 import in.nirman.modules.dpr.api.dto.DprDtos.SuggestedWorkItem;
+import in.nirman.modules.worklog.service.WorkLogLookup;
 import in.nirman.modules.dpr.domain.DailyProgressReport;
 import in.nirman.modules.dpr.repository.DailyProgressReportRepository;
 import in.nirman.modules.expense.service.ExpenseLookup;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -79,19 +81,21 @@ public class DprPrefillService {
     private final ExpenseLookup expenses;
     private final BoqLookup boqItems;
     private final SiteLookup sites;
+    private final WorkLogLookup workLogs;
     private final SiteAccessGuard siteAccessGuard;
     private final CurrentUserProvider currentUser;
 
     public DprPrefillService(DailyProgressReportRepository reports, LabourLookup labour,
                             InventoryLookup inventory, ExpenseLookup expenses, BoqLookup boqItems,
-                            SiteLookup sites, SiteAccessGuard siteAccessGuard,
-                            CurrentUserProvider currentUser) {
+                            SiteLookup sites, WorkLogLookup workLogs,
+                            SiteAccessGuard siteAccessGuard, CurrentUserProvider currentUser) {
         this.reports = reports;
         this.labour = labour;
         this.inventory = inventory;
         this.expenses = expenses;
         this.boqItems = boqItems;
         this.sites = sites;
+        this.workLogs = workLogs;
         this.siteAccessGuard = siteAccessGuard;
         this.currentUser = currentUser;
     }
@@ -112,7 +116,7 @@ public class DprPrefillService {
                 toMaterialPrefill(rollup.material()),
                 toExpensePrefill(rollup.expense()),
                 rollup.labour().unverifiedCount() > 0,
-                suggestedWorkItems(rollup),
+                suggestedWorkItems(rollup, workLogs.day(siteId, date)),
                 CAVEAT);
     }
 
@@ -187,10 +191,14 @@ public class DprPrefillService {
      * different kinds of evidence, and a supervisor who can see which one produced the
      * suggestion can tell a line he genuinely worked on from one a storekeeper mis-tagged.</p>
      */
-    private List<SuggestedWorkItem> suggestedWorkItems(Rollup rollup) {
+    private List<SuggestedWorkItem> suggestedWorkItems(Rollup rollup,
+                                                       List<WorkLogLookup.LoggedItem> logged) {
+        Map<UUID, WorkLogLookup.LoggedItem> fromLogs = new LinkedHashMap<>();
+        logged.forEach(item -> fromLogs.put(item.boqItemId(), item));
         Set<UUID> fromLabour = new LinkedHashSet<>(rollup.labour().boqItemIds());
         Set<UUID> fromMaterial = new LinkedHashSet<>(rollup.material().boqItemIds());
-        Set<UUID> all = new LinkedHashSet<>(fromLabour);
+        Set<UUID> all = new LinkedHashSet<>(fromLogs.keySet());
+        all.addAll(fromLabour);
         all.addAll(fromMaterial);
         if (all.isEmpty()) {
             return List.of();
@@ -203,12 +211,24 @@ public class DprPrefillService {
             if (item == null) {
                 continue;   // deleted since the charge was made; nothing useful to suggest
             }
-            boolean byLabour = fromLabour.contains(id);
-            boolean byMaterial = fromMaterial.contains(id);
-            String because = byLabour && byMaterial ? "labour charged and material issued"
-                    : byLabour ? "labour charged" : "material issued";
+            List<String> reasons = new ArrayList<>();
+            WorkLogLookup.LoggedItem log = fromLogs.get(id);
+            if (log != null) {
+                reasons.add("work recorded");
+            }
+            if (fromLabour.contains(id)) {
+                reasons.add("labour charged");
+            }
+            if (fromMaterial.contains(id)) {
+                reasons.add("material issued");
+            }
+            String because = reasons.size() == 1 ? reasons.get(0)
+                    : String.join(", ", reasons.subList(0, reasons.size() - 1))
+                    + " and " + reasons.get(reasons.size() - 1);
             suggestions.add(new SuggestedWorkItem(id, item.itemNumber(), item.description(),
-                    item.unitId(), because));
+                    item.unitId(), because,
+                    log == null ? null : log.reportedQuantity(),
+                    log == null ? null : log.workLocation()));
         }
         suggestions.sort(Comparator.comparing(SuggestedWorkItem::itemNumber));
         return suggestions;

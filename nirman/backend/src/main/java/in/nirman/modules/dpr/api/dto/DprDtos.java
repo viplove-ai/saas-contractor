@@ -174,8 +174,18 @@ public final class DprDtos {
             String itemNumber,
             String description,
             UUID unitId,
-            /** Why this line is being suggested — "material issued", "labour charged", or both. */
-            String because) {
+            /**
+             * Why this line is being suggested — "work recorded", "material issued", "labour
+             * charged", or several of them.
+             */
+            String because,
+            /**
+             * What the site reported doing on the item (docs/11). A report and never a claim:
+             * it is offered as the line's quantity, and only the engineer's signature on the
+             * report turns it into one. Null when nothing was recorded or nothing measured.
+             */
+            BigDecimal reportedQuantity,
+            String workLocation) {
     }
 
     // ---------------------------------------------------------------- write

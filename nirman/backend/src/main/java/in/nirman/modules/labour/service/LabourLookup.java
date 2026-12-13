@@ -189,6 +189,27 @@ public interface LabourLookup {
     /** No permission check: the caller has already passed the one that got it here. */
     LabourDay day(UUID siteId, LocalDate date);
 
+    /**
+     * One man's paid mark at a site on a day, as the work log needs it: who he is and how
+     * much of a day he can be divided across items.
+     *
+     * @param dayUnits 1 for PRESENT, 0.5 for HALF_DAY. Absent and leave rows are left out —
+     *                 a man who did not work has no day to divide.
+     */
+    record WorkerMark(
+            UUID workerId,
+            String workerName,
+            String workerCode,
+            UUID skillCategoryId,
+            BigDecimal dayUnits) {
+    }
+
+    /**
+     * The paid marks on one site's roll for one day. No permission check: the caller has
+     * already passed the one that got it here.
+     */
+    List<WorkerMark> paidMarks(UUID siteId, LocalDate date);
+
     LabourPeriod period(UUID siteId, LocalDate from, LocalDate to);
 
     /**

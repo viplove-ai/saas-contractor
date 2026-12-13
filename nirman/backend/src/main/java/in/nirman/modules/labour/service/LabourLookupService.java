@@ -198,6 +198,27 @@ public class LabourLookupService implements LabourLookup {
     }
 
     @Override
+    public List<WorkerMark> paidMarks(UUID siteId, LocalDate date) {
+        List<AttendanceRecord> live = records.findLiveForDay(siteId, date);
+        Map<UUID, Worker> byWorker = workerIndex(live);
+        List<WorkerMark> marks = new ArrayList<>();
+        for (AttendanceRecord record : live) {
+            if (!record.getStatus().isPaid()) {
+                continue;
+            }
+            Worker worker = byWorker.get(record.getWorkerId());
+            BigDecimal units = record.getStatus() == AttendanceStatus.HALF_DAY
+                    ? new BigDecimal("0.5") : BigDecimal.ONE;
+            marks.add(new WorkerMark(record.getWorkerId(),
+                    worker == null ? null : worker.getFullName(),
+                    worker == null ? null : worker.getWorkerCode(),
+                    worker == null ? null : worker.getSkillCategoryId(),
+                    units));
+        }
+        return marks;
+    }
+
+    @Override
     public LabourDay day(UUID siteId, LocalDate date) {
         List<AttendanceRecord> live = records.findLiveForDay(siteId, date);
         Map<UUID, Worker> byWorker = workerIndex(live);

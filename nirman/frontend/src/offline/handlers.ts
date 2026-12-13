@@ -64,6 +64,31 @@ export interface ExpensePayload {
   duplicateOverrideReason?: string | undefined;
 }
 
+/**
+ * One item's work for a day exactly as {@code PUT /work-logs/{id}} takes it, with the id the
+ * device gave it. A whole replacement, so a second send is the same write. No force: a day
+ * already signed or a man booked past his mark is a fact to correct, not a judgement call.
+ */
+export interface WorkLogPayload {
+  id: string;
+  siteId: string;
+  date: string;
+  boqItemId: string;
+  reportedQuantity: number | null;
+  workLocation: string | null;
+  remarks: string | null;
+  labour: { workerId: string; dayShare: number }[];
+  trades: { skillCategoryId: string; headCount: number }[];
+  version: number | null;
+}
+
+const workLog: SyncHandler = {
+  async send(payload) {
+    const { id, ...body } = payload as WorkLogPayload;
+    await apiClient.put(`/work-logs/${id}`, body);
+  },
+};
+
 const attendance: SyncHandler = {
   async send(payload) {
     await apiClient.post('/attendance/bulk', payload as AttendancePayload);
@@ -92,4 +117,5 @@ const expense: SyncHandler = {
 export const syncHandlers: Partial<Record<DraftEntityType, SyncHandler>> = {
   ATTENDANCE: attendance,
   EXPENSE: expense,
+  WORK_LOG: workLog,
 };

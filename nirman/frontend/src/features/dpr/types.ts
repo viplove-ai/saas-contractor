@@ -189,7 +189,13 @@ export interface SuggestedWorkItem {
   itemNumber: string;
   description: string;
   unitId?: string;
-  /** Why the line is being suggested — "material issued", "labour charged", or both. */
+  /**
+   * What the site reported for the item on the day's work log, if it logged one. A report,
+   * not a measurement: it fills the line in and the engineer corrects it before he signs.
+   */
+  reportedQuantity?: number | null;
+  workLocation?: string | null;
+  /** Why the line is being suggested — "work recorded", "material issued", "labour charged". */
   because: string;
 }
 

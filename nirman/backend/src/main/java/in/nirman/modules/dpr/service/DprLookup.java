@@ -21,4 +21,12 @@ public interface DprLookup {
 
     /** True when a live report for the site and day stands {@code APPROVED}. */
     boolean approvedOn(UUID siteId, LocalDate date);
+
+    /**
+     * True when a live report for the site and day carries the engineer's signature —
+     * {@code VERIFIED} or {@code APPROVED}. The work log asks it: the work half of a signed
+     * day has been claimed, and a log written afterwards would be a report of work the
+     * signature never saw.
+     */
+    boolean signedOn(UUID siteId, LocalDate date);
 }

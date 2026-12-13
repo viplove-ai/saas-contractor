@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DprWizardPage } from './DprWizardPage';
+import type { WorkDay, WorkLog } from '../worklog/types';
 import type { BoqItem, Dpr, DprPrefill, DprWorkflow, Site } from './types';
 
 const get = vi.fn();
@@ -170,8 +171,60 @@ function renderPage() {
   );
 }
 
+/** The day's work log, item by item — what the report's first step lists. Empty by default. */
+let workDay: WorkDay;
+
+function emptyWorkDay(): WorkDay {
+  return {
+    siteId: 'site-a',
+    date: '2025-06-10',
+    usesOutsourcedLabour: false,
+    signed: false,
+    logs: [],
+    roll: [
+      { workerId: 'w-1', workerName: 'Karam Singh', workerCode: 'W-101', skillCategoryId: null, dayUnits: 1, allocated: 0 },
+    ],
+  };
+}
+
+/** The brickwork, logged by the site at 4.5 cum with one man on it all day. */
+function brickworkLog(overrides: Partial<WorkLog> = {}): WorkLog {
+  return {
+    id: 'log-brick',
+    siteId: 'site-a',
+    date: '2025-06-10',
+    boqItemId: 'boq-brick',
+    itemNumber: 'B-003',
+    description: 'Brickwork 1:4 in superstructure',
+    unitId: null,
+    unitCode: 'cum',
+    reportedQuantity: 4.5,
+    workLocation: 'North wall',
+    remarks: null,
+    labour: [{ workerId: 'w-1', workerName: 'Karam Singh', workerCode: 'W-101', dayShare: 1 }],
+    trades: [],
+    menOnItem: 1,
+    version: 0,
+    ...overrides,
+  };
+}
+
+/** Past the first step — the work done, item by item — onto the day's conditions and figures. */
+async function onTheDay() {
+  const user = userEvent.setup({ delay: null });
+  // The list only draws once the site has settled — and settling the site resets the steps,
+  // so clicking before it would be undone.
+  await screen.findByText('Work done today');
+  // And a report already covering the day is looked up before anything moves.
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+}
+
 function mockGets(data: DprPrefill = prefill(), report: Dpr = existingDraft()) {
   get.mockImplementation((url: string) => {
+    if (url === '/work-logs') return Promise.resolve({ data: workDay });
+    if (url === '/work-logs/items') return Promise.resolve({ data: [] });
+    if (url === '/skill-categories') return Promise.resolve({ data: [] });
     if (url === '/sites') return Promise.resolve({ data: SITES });
     if (url === '/boq-items') return Promise.resolve({ data: BOQ_ITEMS });
     if (url === '/dprs/prefill') return Promise.resolve({ data });
@@ -189,6 +242,7 @@ describe('DprWizardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     permissions = SUPERVISOR;
+    workDay = emptyWorkDay();
     // jsdom has no object URLs, and the photograph card draws thumbnails off them.
     URL.createObjectURL = vi.fn(() => 'blob:photo');
     URL.revokeObjectURL = vi.fn();
@@ -213,6 +267,7 @@ describe('DprWizardPage', () => {
    */
   it('opens on what the records already say about the day', async () => {
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText('Labour')).toBeInTheDocument();
     // The figure under its own label, rather than a bare '3' the stepper also renders.
@@ -231,6 +286,7 @@ describe('DprWizardPage', () => {
    */
   it('says so when the labour cost is still provisional', async () => {
     renderPage();
+    await onTheDay();
 
     expect(
       await screen.findByText(/3 attendance row\(s\) behind this are not verified/),
@@ -250,6 +306,7 @@ describe('DprWizardPage', () => {
       }),
     );
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText('Men on site')).toBeInTheDocument();
     expect(screen.getByText('Men on site').nextSibling).toHaveTextContent('14');
@@ -261,6 +318,7 @@ describe('DprWizardPage', () => {
   /** Received is inventory and consumed is cost. Blending them counts the cement twice. */
   it('keeps material received apart from material consumed', async () => {
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText('Received (inventory)')).toBeInTheDocument();
     expect(screen.getByText('Consumed (cost)')).toBeInTheDocument();
@@ -269,6 +327,7 @@ describe('DprWizardPage', () => {
   /** Four figures on the cash tile, and the caveat that stops anybody adding the wrong one. */
   it('shows cost incurred apart from total booked, with the caveat', async () => {
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText('Cost incurred')).toBeInTheDocument();
     expect(screen.getByText('Material purchases')).toBeInTheDocument();
@@ -281,19 +340,31 @@ describe('DprWizardPage', () => {
   // ---------------------------------------------------------------- two halves, two people
 
   /**
-   * The supervisor records what the day was and hands it over. Work done is not his to write:
-   * a quantity there becomes a claim against the contract when the report is signed, and the
-   * man who measures it should be the man who stands behind it.
+   * Item first (docs/11): the report opens on what was worked on, for the supervisor too. He
+   * reports quantities on the day's work log; the day's conditions and figures come after.
    */
-  it('gives the supervisor the day, and no work step at all', async () => {
+  it('opens on the work done, item by item, and then the day', async () => {
     renderPage();
 
-    await screen.findByText('Labour');
-    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Work done')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Submit' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Work done today')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add the first item' })).toBeInTheDocument();
+    // Items the records say were touched are offered, not added.
+    expect(screen.getByText(/B-003 · material issued/)).toBeInTheDocument();
+
+    await onTheDay();
+    expect(await screen.findByText('Labour')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeInTheDocument();
+  });
+
+  /** He sees what the site reported, and nothing of the engineer's measuring. */
+  it('shows the supervisor the items logged, with no measured box', async () => {
+    workDay = { ...emptyWorkDay(), logs: [brickworkLog()] };
+    renderPage();
+
+    expect(await screen.findByText('Brickwork 1:4 in superstructure')).toBeInTheDocument();
+    expect(screen.getByText(/4\.5 cum · 1 man · North wall/)).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'Measured' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add another item' })).toBeInTheDocument();
   });
 
   /**
@@ -306,6 +377,7 @@ describe('DprWizardPage', () => {
   it('does not send the engineer’s half when the supervisor saves', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -324,6 +396,7 @@ describe('DprWizardPage', () => {
   it('generates the report id on the device', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -336,6 +409,7 @@ describe('DprWizardPage', () => {
   it('saves before it hands the day over', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');
     await user.upload(screen.getByLabelText('Add photographs'), sitePhoto());
@@ -363,6 +437,7 @@ describe('DprWizardPage', () => {
   it('will not hand the day over without a photograph, and says why', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
@@ -381,21 +456,55 @@ describe('DprWizardPage', () => {
   });
 
   /**
-   * A suggestion is evidence somebody worked on a line, not a measurement of how much got
-   * built — so it lands as a row to fill in rather than as a claim. Offered to the engineer,
-   * because the row it lands in is his.
+   * The engineer reads the same list and measures against it. His box starts at what the site
+   * reported, and what is in it when he saves is what the report's work line carries — the
+   * site's figure is a report, his is the claim.
    */
-  it('turns a suggested work item into a line without claiming a quantity', async () => {
+  it('lets the engineer correct the reported quantity on the same list', async () => {
     const user = userEvent.setup({ delay: null });
     permissions = ENGINEER;
+    workDay = { ...emptyWorkDay(), logs: [brickworkLog()] };
     renderPage();
 
-    await user.click(await screen.findByText(/B-003 · material issued/));
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    const measured = await screen.findByRole('spinbutton', { name: 'Measured' });
+    expect(measured).toHaveValue(4.5);
+    expect(screen.getByText(/Site reported 4\.5 cum/)).toBeInTheDocument();
 
-    const activity = await screen.findByRole('textbox', { name: 'What was done' });
-    expect(activity).toHaveValue('Brickwork 1:4 in superstructure');
-    expect(screen.getByRole('spinbutton', { name: 'Quantity' })).toHaveValue(null);
+    await user.clear(measured);
+    await user.type(measured, '4');
+    expect(screen.getByText('Differs from what the site reported')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect((post.mock.calls[0]![1] as { workItems: unknown[] }).workItems).toEqual([
+      expect.objectContaining({
+        boqItemId: 'boq-brick',
+        activity: 'Brickwork 1:4 in superstructure',
+        workLocation: 'North wall',
+        quantity: 4,
+      }),
+    ]);
+  });
+
+  /** Untouched, a logged item goes on the report at the site's figure. */
+  it('carries the reported quantity onto the report when the engineer leaves it', async () => {
+    const user = userEvent.setup({ delay: null });
+    permissions = ENGINEER;
+    workDay = { ...emptyWorkDay(), logs: [brickworkLog()] };
+    renderPage();
+
+    await screen.findByRole('spinbutton', { name: 'Measured' });
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect((post.mock.calls[0]![1] as { workItems: unknown[] }).workItems).toEqual([
+      expect.objectContaining({ boqItemId: 'boq-brick', quantity: 4.5 }),
+    ]);
   });
 
   /**
@@ -418,6 +527,7 @@ describe('DprWizardPage', () => {
 
     expect(await screen.findByText(/DPR-2025-0006 is waiting on you/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start fresh' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
     // What the day was is frozen: it is the supervisor's statement about a day he stood on.
     expect(screen.getByRole('button', { name: 'No work today' })).toBeDisabled();
     // And the day's records go with it. Entering a bill on his behalf is the same act as
@@ -425,7 +535,6 @@ describe('DprWizardPage', () => {
     expect(screen.queryByText('Money spent today')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Next' }));
     await user.click(await screen.findByRole('button', { name: 'Sign the report' }));
 
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
@@ -464,6 +573,7 @@ describe('DprWizardPage', () => {
       existingDraft('SUBMITTED'),
     );
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText(/has gone to the engineer/)).toBeInTheDocument();
     expect(screen.queryByText(/is no longer yours to edit/)).not.toBeInTheDocument();
@@ -483,6 +593,7 @@ describe('DprWizardPage', () => {
       existingDraft('SUBMITTED'),
     );
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText(/its figures stay as they were sent/)).toBeInTheDocument();
     expect(screen.getByText('Money spent today')).toBeInTheDocument();
@@ -500,6 +611,7 @@ describe('DprWizardPage', () => {
       existingDraft('SUBMITTED'),
     );
     renderPage();
+    await onTheDay();
 
     expect(await screen.findByText(/its figures stay as they were sent/)).toBeInTheDocument();
     expect(screen.queryByText('Material that came in')).not.toBeInTheDocument();
@@ -525,6 +637,7 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     mockGets(quietDay());
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     await user.click(screen.getByRole('button', { name: 'No work today' }));
@@ -557,6 +670,7 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     mockGets(quietDay());
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     await user.click(screen.getByRole('button', { name: 'No work today' }));
@@ -572,6 +686,7 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     mockGets(quietDay());
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     await user.click(screen.getByRole('button', { name: 'No work today' }));
@@ -596,6 +711,7 @@ describe('DprWizardPage', () => {
   it('warns when the records say something happened on a day recorded as lost', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     await user.click(screen.getByRole('button', { name: 'No work today' }));
@@ -613,6 +729,7 @@ describe('DprWizardPage', () => {
     permissions = ENGINEER;
     mockGets(quietDay());
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
@@ -641,11 +758,10 @@ describe('DprWizardPage', () => {
 
     // What was in the draft is what he is now editing, rather than a blank form that would
     // overwrite it with nothing.
+    // The draft's line was not logged item by item, so it is listed under the logged items.
+    expect(await screen.findByText('Brickwork on the north wall')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(await screen.findByRole('textbox', { name: 'What was done' })).toHaveValue(
-      'Brickwork on the north wall',
-    );
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
     expect(
       screen.getByRole('textbox', { name: /Instructions received from the department/ }),
     ).toHaveValue('The junior engineer asked for the sill course to be re-checked');
@@ -658,6 +774,7 @@ describe('DprWizardPage', () => {
   it('puts plant on the supervisor’s step, and sends it as his half', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');
     expect(screen.getByText('Plant on site')).toBeInTheDocument();
@@ -678,6 +795,7 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     mockGets(quietDay());
     renderPage();
+    await onTheDay();
 
     await screen.findByText('Labour');   // the day has loaded; the site picker has settled
     await user.click(screen.getByRole('button', { name: 'Add a machine' }));
@@ -704,8 +822,7 @@ describe('DprWizardPage', () => {
     permissions = ENGINEER;
     renderPage();
 
-    await screen.findByText('Labour');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await onTheDay();
     await user.click(await screen.findByRole('button', { name: 'Next' }));
 
     expect(
@@ -788,6 +905,7 @@ describe('DprWizardPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Start fresh' }));
     // Asked twice, because it is the one button that throws away somebody's typing.
     await user.click(screen.getByRole('button', { name: 'Yes, clear it and start again' }));
+    await onTheDay();
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());

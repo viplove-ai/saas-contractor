@@ -24,4 +24,12 @@ public class DprLookupService implements DprLookup {
                 .map(report -> report.getWorkflowStatus() == DailyProgressReport.Workflow.APPROVED)
                 .orElse(false);
     }
+
+    @Override
+    public boolean signedOn(UUID siteId, LocalDate date) {
+        return reports.findBySiteIdAndReportDateAndDeletedAtIsNull(siteId, date)
+                .map(report -> report.getWorkflowStatus() == DailyProgressReport.Workflow.VERIFIED
+                        || report.getWorkflowStatus() == DailyProgressReport.Workflow.APPROVED)
+                .orElse(false);
+    }
 }
