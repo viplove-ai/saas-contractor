@@ -44,8 +44,8 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, UUID
             SELECT g FROM GoodsReceipt g
             WHERE g.orgId = :orgId
               AND g.vendorId = :vendorId
-              AND (:from IS NULL OR g.receiptDate >= :from)
-              AND (:to IS NULL OR g.receiptDate <= :to)
+              AND g.receiptDate >= COALESCE(:from, g.receiptDate)
+              AND g.receiptDate <= COALESCE(:to, g.receiptDate)
               AND g.workflowStatus <> in.nirman.modules.inventory.domain.DocumentWorkflow.CANCELLED
             ORDER BY g.receiptDate DESC, g.grnNumber DESC
             """)
@@ -54,6 +54,13 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, UUID
                                      @Param("from") LocalDate from,
                                      @Param("to") LocalDate to);
 
+    /**
+     * The date bounds are coalesced against the column rather than written as
+     * {@code :from IS NULL OR …}, for the reason ExpenseRepository#search gives: a bound that
+     * appears only in its own null check reaches Postgres untyped, and the statement is refused
+     * at prepare time whatever the value. The daily report's day list was the first caller to
+     * pass them.
+     */
     @Query("""
             SELECT g FROM GoodsReceipt g
             WHERE g.orgId = :orgId
@@ -61,8 +68,8 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, UUID
               AND (:storeId IS NULL OR g.storeId = :storeId)
               AND (:vendorId IS NULL OR g.vendorId = :vendorId)
               AND (:status IS NULL OR g.workflowStatus = :status)
-              AND (:from IS NULL OR g.receiptDate >= :from)
-              AND (:to IS NULL OR g.receiptDate <= :to)
+              AND g.receiptDate >= COALESCE(:from, g.receiptDate)
+              AND g.receiptDate <= COALESCE(:to, g.receiptDate)
               AND (:restricted = false OR g.siteId IN :siteIds)
             """)
     Page<GoodsReceipt> search(@Param("orgId") UUID orgId,
