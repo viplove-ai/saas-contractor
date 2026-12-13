@@ -366,13 +366,106 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
     await ready();
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await openStep(user, 'Did the site work?');
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '31');
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());
     expect(put.mock.calls[0]![0]).toBe('/dprs/dpr-1');
-    expect(put.mock.calls[0]![1]).toMatchObject({ version: 1 });
+    expect(put.mock.calls[0]![1]).toMatchObject({ version: 1, temperatureC: 31 });
+  });
+
+  /*
+    Every move used to send a save, changed or not, and on a report two people are writing
+    each empty save moved the version under the other one's screen.
+  */
+  it('sends no save when nothing on the report changed since the last one', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Expenses');
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await openStep(user, 'Photographs');
+    await openStep(user, 'Material received');
+
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('saves what was typed when the phone puts the app away', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Did the site work?');
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '29');
+
+    const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(put).toHaveBeenCalledOnce());
+      expect(put.mock.calls[0]![1]).toMatchObject({ temperatureC: 29, version: 1 });
+    } finally {
+      if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+      else delete (document as { visibilityState?: unknown }).visibilityState;
+    }
+  });
+
+  it('asks before the page is closed with something typed and not yet saved', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Did the site work?');
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const settled = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(settled);
+    expect(settled.defaultPrevented).toBe(false);
+
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '28');
+    const closing = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(closing);
+    expect(closing.defaultPrevented).toBe(true);
+  });
+
+  it('saves what was typed when he leaves the report for another screen', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Did the site work?');
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '27');
+    cleanup();
+
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    expect(put.mock.calls[0]![1]).toMatchObject({ temperatureC: 27 });
+  });
+
+  it('after a clash with another save, picks up the report again and keeps what he typed', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Did the site work?');
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '33');
+    put.mockRejectedValueOnce(refusal(409, 'Somebody else changed this report'));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Somebody else changed this report');
+
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === '/dprs/dpr-1'
+        ? Promise.resolve({ data: { ...NEW_DRAFT, version: 7 } })
+        : answer(url, ...rest),
+    );
+    await user.click(screen.getByRole('button', { name: 'Keep my changes' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Somebody else changed this report')).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]![1]).toMatchObject({ version: 7, temperatureC: 33 });
   });
 
   it('has no Save draft button on any step', async () => {
@@ -687,13 +780,16 @@ describe('DprWizardPage', () => {
     await ready();
     await openStep(user, 'Work done');
     await screen.findByRole('spinbutton', { name: 'Measured' });
-    put.mockClear();
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    await waitFor(() => expect(put).toHaveBeenCalledOnce());
-    expect((put.mock.calls[0]![1] as { workItems: unknown[] }).workItems).toEqual([
-      expect.objectContaining({ boqItemId: 'boq-brick', quantity: 4.5 }),
-    ]);
+    // Whichever write carried it last — the first save, or a later one if the list arrived
+    // after it — is what the report holds.
+    await waitFor(() => {
+      const sent = (put.mock.calls.at(-1)?.[1] ?? posted('/dprs')) as { workItems: unknown[] };
+      expect(sent.workItems).toEqual([
+        expect.objectContaining({ boqItemId: 'boq-brick', quantity: 4.5 }),
+      ]);
+    });
   });
 
   it('puts plant on the work step, as the day’s list, and sends it as his half', async () => {
@@ -748,7 +844,7 @@ describe('DprWizardPage', () => {
     expect(screen.getByText('External (counted)').nextSibling).toHaveTextContent('11');
   });
 
-  it('saves before it hands the day over', async () => {
+  it('hands over the report it saved, without a save that carries nothing new', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
     await ready();
@@ -760,7 +856,7 @@ describe('DprWizardPage', () => {
     await waitFor(() =>
       expect(post.mock.calls.map((call) => call[0])).toContain('/dprs/dpr-1/submit'),
     );
-    expect(put).toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('sends a photograph as soon as it is picked', async () => {
@@ -775,7 +871,8 @@ describe('DprWizardPage', () => {
     await waitFor(() =>
       expect(post.mock.calls.map((call) => call[0])).toEqual(['/attachments', '/dprs/dpr-1/photos']),
     );
-    expect(put).toHaveBeenCalledOnce();
+    // The report already exists and nothing on it changed: the picture needs no save first.
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('saves over the version the photograph left, not the one before it', async () => {
@@ -787,7 +884,9 @@ describe('DprWizardPage', () => {
     await waitFor(() =>
       expect(post.mock.calls.map((call) => call[0])).toContain('/dprs/dpr-1/photos'),
     );
+    await openStep(user, 'Did the site work?');
     put.mockClear();
+    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '30');
     await openStep(user, 'Work done');
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());

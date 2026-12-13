@@ -26,7 +26,7 @@ import {
 import axios from 'axios';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { apiErrorDetail } from '../../shared/apiClient';
+import { apiClient, apiErrorDetail } from '../../shared/apiClient';
 import { formatAmount, formatHours, formatQuantity } from '../../shared/formatters';
 import { DeleteRecordDialog } from '../../shared/DeleteRecordDialog';
 import { RecordTable, type RecordColumn } from '../../shared/RecordTable';
@@ -287,6 +287,15 @@ export function DprWizardPage() {
   const [navNote, setNavNote] = useState<string | null>(null);
   const [navError, setNavError] = useState<string | null>(null);
   const muster = useRef<MusterHandle>(null);
+  // The payload of the last save that reached the server, to tell a save with nothing in it.
+  const lastSentKey = useRef<string | null>(null);
+  // The last refusal was a stale version, which picking the report up again can answer.
+  const [navClash, setNavClash] = useState(false);
+  // The save to make when he leaves without a move; rebuilt every render.
+  const leaveSave = useRef<() => void>(() => {});
+  const dayOnScreen = useRef('');
+  const mounted = useRef(true);
+  const unsaved = useRef(false);
   // The photographs as they stand now, for an upload that started before the latest pick.
   const photosRef = useRef<File[]>([]);
   const [sendBackReason, setSendBackReason] = useState('');
@@ -404,6 +413,10 @@ export function DprWizardPage() {
   // under a date it did not happen on, so the form empties with the date rather than carrying
   // yesterday's narrative into today's.
   useEffect(() => {
+    // The ref still holds the previous render's form and report: that day is saved first.
+    leaveSave.current();
+    dayOnScreen.current = `${siteId}|${reportDate}`;
+    lastSentKey.current = null;
     setSaved(null);
     setSavedHere(false);
     setNewReportId(crypto.randomUUID());
@@ -660,8 +673,37 @@ export function DprWizardPage() {
    * instruction to delete his lines, and the supervisor pressing Save on a screen that never
    * showed them to him is not an instruction to do anything of the sort.</p>
    */
-  async function saveDraft() {
+  /** What this screen would write, as one string: equal strings are a save with nothing in it. */
+  function payloadKey() {
+    return JSON.stringify([
+      conditionsWritable ? conditions() : null,
+      canVerify ? observations() : null,
+    ]);
+  }
+
+  /** Whether anything has been put on a report nobody has saved yet. A blank day is not sent. */
+  function typedAnything() {
+    return (
+      !siteOperational ||
+      Boolean(weather || temperatureC || workingHoursLost || instructionsReceived || nextDayPlan) ||
+      filledMachinery().length > 0 ||
+      filledWorkItems().length > 0
+    );
+  }
+
+  /**
+   * Saves the report's own half. `quiet` is for a save nobody pressed anything for: it hands
+   * back what the server answered and leaves the screen's state to the caller, which keeps it
+   * only if the same day is still on screen.
+   */
+  async function saveDraft({ quiet = false }: { quiet?: boolean } = {}) {
+    const key = payloadKey();
     if (saved) {
+      // Nothing changed since the last save: sending it anyway moves the version under the
+      // other author's screen and turns his next save into a refusal.
+      if (key === lastSentKey.current) {
+        return saved;
+      }
       const next = await update.mutateAsync({
         id: saved.id,
         input: {
@@ -670,8 +712,11 @@ export function DprWizardPage() {
           version: saved.version,
         },
       });
-      setSaved(next);
-      setSavedHere(true);
+      if (!quiet) {
+        lastSentKey.current = key;
+        setSaved(next);
+        setSavedHere(true);
+      }
       return next;
     }
     const created = await create.mutateAsync({
@@ -681,10 +726,104 @@ export function DprWizardPage() {
       ...conditions(),
       ...(canVerify ? observations() : {}),
     });
-    setSaved(created);
-    setSavedHere(true);
+    if (!quiet) {
+      lastSentKey.current = key;
+      setSaved(created);
+      setSavedHere(true);
+    }
     return created;
   }
+
+  /**
+   * After a save refused as stale: read the report again for its version and keep everything
+   * on this screen, so the next move writes his figures over the newer row. Each author writes
+   * only his own half, so what the other one changed is not touched by it.
+   */
+  async function keepMine() {
+    if (!saved) {
+      return;
+    }
+    try {
+      const fresh = (await apiClient.get<Dpr>(`/dprs/${saved.id}`)).data;
+      lastSentKey.current = null;
+      setNavError(null);
+      setNavClash(false);
+      update.reset();
+      setSaved(fresh);
+    } catch (caught) {
+      setNavError(apiErrorDetail(caught));
+    }
+  }
+
+  /*
+    Saved without a move: when the phone puts the app away, when he leaves for another screen,
+    and when he changes the day or the site. There is no Save button, so each of those would
+    otherwise drop whatever was typed since the last step. It is built every render and read
+    from a ref, so the reset below still finds the previous day's form and report in it.
+  */
+  function saveOnLeave() {
+    const key = payloadKey();
+    if (closed || !siteId || moving.current || key === lastSentKey.current) {
+      return;
+    }
+    if (!saved && !typedAnything()) {
+      return;
+    }
+    void saveQuietly(`${siteId}|${reportDate}`, key);
+  }
+
+  async function saveQuietly(day: string, key: string) {
+    moving.current = true;
+    try {
+      const result = await saveDraft({ quiet: true });
+      // Kept only if the screen is still on that day: yesterday's report must not stand as
+      // today's on a screen whose date was changed while the save was out.
+      if (mounted.current && dayOnScreen.current === day) {
+        lastSentKey.current = key;
+        setSaved(result);
+        setSavedHere(true);
+      }
+    } catch {
+      // Nobody is looking at the screen; the next move says what went wrong.
+    } finally {
+      moving.current = false;
+    }
+  }
+
+  // After the reset effect above in declaration order, so the reset still reads the previous
+  // render's day, form and report out of the ref before this replaces them.
+  useEffect(() => {
+    leaveSave.current = saveOnLeave;
+    unsaved.current =
+      !closed &&
+      Boolean(siteId) &&
+      payloadKey() !== lastSentKey.current &&
+      (saved !== null || typedAnything());
+  });
+
+  useEffect(() => {
+    mounted.current = true;
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        leaveSave.current();
+      }
+    };
+    // Closing the tab or the browser gives no time for a save to reach anybody, so the
+    // browser is asked to check with him instead.
+    const onClosing = (event: Event) => {
+      if (unsaved.current) {
+        event.preventDefault();
+      }
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('beforeunload', onClosing);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('beforeunload', onClosing);
+      mounted.current = false;
+      leaveSave.current();
+    };
+  }, []);
 
   /**
    * The only way the step changes — Next, Back and a tap on the step bar all come here — and
@@ -765,6 +904,7 @@ export function DprWizardPage() {
         setStep(next);
       } else {
         setNavError(apiErrorDetail(caught));
+        setNavClash(axios.isAxiosError(caught) && caught.response?.status === 409);
       }
     } finally {
       moving.current = false;
@@ -896,6 +1036,11 @@ export function DprWizardPage() {
   const busy =
     create.isPending || update.isPending || submit.isPending || decide.isPending;
   const error = create.error ?? update.error ?? submit.error ?? decide.error;
+  const keepMineButton = (
+    <Button color="inherit" size="small" onClick={() => void keepMine()}>
+      Keep my changes
+    </Button>
+  );
   const contradictions = siteOperational ? [] : recordsBehind(prefill.data);
   const measuredLines = filledWorkItems().filter(
     (line) => line.boqItemId && line.quantity != null && line.quantity > 0,
@@ -1087,9 +1232,20 @@ export function DprWizardPage() {
 
       {prefill.isLoading && <CircularProgress />}
       {prefill.isError && <Alert severity="error">{apiErrorDetail(prefill.error)}</Alert>}
-      {error && <Alert severity="error">{apiErrorDetail(error)}</Alert>}
+      {error && (
+        <Alert severity="error" action={navClash ? keepMineButton : undefined}>
+          {apiErrorDetail(error)}
+        </Alert>
+      )}
       {/* The save's own error is already said just above; this one is for anything else. */}
-      {navError && !error && <Alert severity="error">{navError}</Alert>}
+      {navError && !error && (
+        <Alert
+          severity="error"
+          action={navClash ? keepMineButton : undefined}
+        >
+          {navError}
+        </Alert>
+      )}
       {navNote && <Alert severity="info">{navNote}</Alert>}
 
       {/*

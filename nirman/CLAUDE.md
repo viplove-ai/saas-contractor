@@ -303,8 +303,16 @@ if the tests pass:
   answer** moves on with a note — the site has no signal half the evening and what was typed is
   still on screen; a save the server **refuses** holds him on the step with its reason. The new
   report's id is fixed when the day opens, and a save in flight blocks the next, so fast taps
-  make one report. A photograph goes up the moment it is picked, and the report the server
-  answers with is kept, because its version moved. Spec:
+  make one report. A photograph goes up the moment it is picked; one picked while another is
+  going up joins the same run, and Hand over waits for it. **A move that changed nothing sends
+  nothing** — on a report two people are writing, an empty save moves the version under the
+  other's screen. Without a move the screen still saves when the phone puts the app away, when
+  he leaves for another screen and when the day or site is changed (the old day, never the
+  new one), and asks before the tab is closed. A stale-version refusal offers **Keep my
+  changes**, which re-reads the version and keeps the form; each author writes only his own
+  half, so that cannot overwrite the other's. The report's own fields are **not** in the
+  offline queue (the muster, bills and deliveries are); with no signal they stay on screen
+  until a save gets through. Spec:
   `docs/superpowers/specs/2026-12-13-daily-report-five-steps-design.md`.
 - **A project's gallery is its reports, read the other way round.** The report is where a site
   is photographed — it is refused at handover without one — so every picture of the work was
