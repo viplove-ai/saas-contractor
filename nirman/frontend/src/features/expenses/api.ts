@@ -32,6 +32,7 @@ export const expenseKeys = {
   vendors: ['vendors'] as const,
   list: (siteId: string, status: string) => ['expenses', siteId, status] as const,
   all: ['expenses'] as const,
+  day: (siteId: string, date: string) => ['expenses', 'day', siteId, date] as const,
   register: ['expenses', 'register'] as const,
   pending: ['approvals', 'pending'] as const,
   payments: (expenseId: string) => ['payments', expenseId] as const,
@@ -123,6 +124,23 @@ export function useExpenses(siteId: string | undefined, status: ExpenseWorkflow 
       (
         await apiClient.get<PageResponse<Expense>>('/expenses', {
           params: { siteId, status: status || undefined, size: 100 },
+        })
+      ).data,
+    enabled: Boolean(siteId),
+  });
+}
+
+/**
+ * Every bill typed at one site on one day, whatever its state — what the daily report's
+ * expenses step shows. Under the expenses prefix, so booking one refreshes it.
+ */
+export function useDayExpenses(siteId: string | undefined, date: string) {
+  return useQuery({
+    queryKey: expenseKeys.day(siteId ?? '', date),
+    queryFn: async () =>
+      (
+        await apiClient.get<PageResponse<Expense>>('/expenses', {
+          params: { siteId, from: date, to: date, size: 100 },
         })
       ).data,
     enabled: Boolean(siteId),

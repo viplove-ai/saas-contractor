@@ -33,6 +33,8 @@ export const inventoryKeys = {
   receipts: (storeId: string, status: string) =>
     ['inventory', 'receipts', storeId, status] as const,
   allReceipts: ['inventory', 'receipts'] as const,
+  dayReceipts: (siteId: string, date: string) =>
+    ['inventory', 'receipts', 'day', siteId, date] as const,
   issues: (storeId: string, status: string) => ['inventory', 'issues', storeId, status] as const,
   allIssues: ['inventory', 'issues'] as const,
   equipment: (storeId: string) => ['inventory', 'equipment', storeId] as const,
@@ -211,6 +213,23 @@ async function uploadMovementPhoto(
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return uploaded.data.id;
+}
+
+/**
+ * Every delivery booked at one site on one day, whatever its state — what the daily report's
+ * first step shows. Under the receipts prefix, so booking one refreshes it.
+ */
+export function useDayReceipts(siteId: string | undefined, date: string) {
+  return useQuery({
+    queryKey: inventoryKeys.dayReceipts(siteId ?? '', date),
+    queryFn: async () =>
+      (
+        await apiClient.get<PageResponse<Receipt>>('/inventory/goods-receipts', {
+          params: { siteId, from: date, to: date, size: 100 },
+        })
+      ).data,
+    enabled: Boolean(siteId),
+  });
 }
 
 /** Deliveries at a store in one workflow state — the engineer's sign-off queue. */
