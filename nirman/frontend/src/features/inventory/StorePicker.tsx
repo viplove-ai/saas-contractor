@@ -11,6 +11,8 @@ interface Props {
   onStoreChange: (storeId: string) => void;
   onDateChange: (date: string) => void;
   dateLabel: string;
+  /** Site and date are given by the caller (the daily report): only the store is offered. */
+  fixed?: boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ export function StorePicker({
   onStoreChange,
   onDateChange,
   dateLabel,
+  fixed = false,
 }: Props) {
   const sites = useSites();
   const stores = useStores(siteId || undefined);
@@ -41,11 +44,11 @@ export function StorePicker({
   // A store belongs to one site, so a site that moves takes the store with it — including
   // the move that happens on mount, when the parent starts with no site at all.
   useEffect(() => {
-    if (selectedSiteId && selectedSiteId !== siteId) {
+    if (!fixed && selectedSiteId && selectedSiteId !== siteId) {
       onSiteChange(selectedSiteId);
       onStoreChange('');
     }
-  }, [selectedSiteId, siteId, onSiteChange, onStoreChange]);
+  }, [fixed, selectedSiteId, siteId, onSiteChange, onStoreChange]);
 
   useEffect(() => {
     if (!storeId && stores.data?.length) {
@@ -56,19 +59,21 @@ export function StorePicker({
 
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-      <TextField
-        select
-        label="Site"
-        value={siteId}
-        onChange={(e) => chooseSite(e.target.value)}
-        sx={{ minWidth: 200 }}
-      >
-        {(sites.data ?? []).map((site) => (
-          <MenuItem key={site.id} value={site.id}>
-            {site.code} — {site.name}
-          </MenuItem>
-        ))}
-      </TextField>
+      {!fixed && (
+        <TextField
+          select
+          label="Site"
+          value={siteId}
+          onChange={(e) => chooseSite(e.target.value)}
+          sx={{ minWidth: 200 }}
+        >
+          {(sites.data ?? []).map((site) => (
+            <MenuItem key={site.id} value={site.id}>
+              {site.code} — {site.name}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
       <TextField
         select
         label="Store"
@@ -82,13 +87,15 @@ export function StorePicker({
           </MenuItem>
         ))}
       </TextField>
-      <TextField
-        label={dateLabel}
-        type="date"
-        value={date}
-        onChange={(e) => onDateChange(e.target.value)}
-        InputLabelProps={{ shrink: true }}
-      />
+      {!fixed && (
+        <TextField
+          label={dateLabel}
+          type="date"
+          value={date}
+          onChange={(e) => onDateChange(e.target.value)}
+          InputLabelProps={{ shrink: true }}
+        />
+      )}
     </Stack>
   );
 }

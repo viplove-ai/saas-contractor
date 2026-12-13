@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReceiveMaterialPage } from './ReceiveMaterialPage';
+import type { EmbedProps } from '../../shared/embed';
 import type {
   Material,
   PageResponse,
@@ -53,6 +54,9 @@ const STORES: Store[] = [
     active: true,
   },
 ];
+
+/** A second site's store: what a report written for site B must book into. */
+const SITE_B_STORES: Store[] = [{ ...STORES[0]!, id: 'store-b', siteId: 'site-b', name: 'site-KSN-B' }];
 
 const UNITS: Unit[] = [
   { id: 'unit-bag', code: 'BAG', name: 'Bag', decimalPlaces: 0 },
@@ -154,12 +158,12 @@ const WAITING_UNPRICED: PageResponse<Receipt> = {
   ],
 };
 
-function renderPage() {
+function renderPage(embed?: EmbedProps) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ReceiveMaterialPage />
+        <ReceiveMaterialPage embed={embed} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -169,6 +173,7 @@ function mockGets(receipts: PageResponse<Receipt> = NO_RECEIPTS) {
   get.mockImplementation((url: string) => {
     if (url === '/sites') return Promise.resolve({ data: SITES });
     if (url === '/sites/site-a/stores') return Promise.resolve({ data: STORES });
+    if (url === '/sites/site-b/stores') return Promise.resolve({ data: SITE_B_STORES });
     if (url === '/units') return Promise.resolve({ data: UNITS });
     if (url === '/materials')
       return Promise.resolve({ data: { ...NO_RECEIPTS, content: MATERIALS } });
@@ -494,5 +499,44 @@ describe('ReceiveMaterialPage', () => {
     expect(screen.getByText(/Cement OPC 43 Grade — 100 BAG · not priced yet/)).toBeInTheDocument();
     expect(screen.getByText(/Waiting on the office to price it/)).toBeInTheDocument();
     expect(screen.queryByRole('spinbutton', { name: 'Cement OPC 43 Grade' })).not.toBeInTheDocument();
+  });
+  describe('inside the daily report', () => {
+    const EMBED = { siteId: 'site-b', date: '2026-12-10' };
+
+    it("books against the report's site and date, not the selected site", async () => {
+      const onDone = vi.fn();
+      const user = userEvent.setup({ delay: null });
+      renderPage({ ...EMBED, onDone });
+      await screen.findByRole('combobox', { name: 'Material' });
+
+      await user.click(screen.getByRole('combobox', { name: 'Material' }));
+      await user.click(await screen.findByRole('option', { name: 'Cement OPC 43 Grade' }));
+      await user.type(screen.getByRole('spinbutton', { name: 'Quantity' }), '100');
+      await photograph(user);
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Book 1 material/ })).toBeEnabled(),
+      );
+      await user.click(screen.getByRole('button', { name: /Book 1 material/ }));
+
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      const body = bodyPostedTo('/inventory/goods-receipts');
+      expect(body.storeId).toBe('store-b');
+      expect(body.receiptDate).toBe('2026-12-10');
+    });
+
+    it('hides the site and date pickers when embedded', async () => {
+      renderPage({ ...EMBED, onDone: vi.fn() });
+      await screen.findByRole('combobox', { name: 'Material' });
+      expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Received on')).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Store' })).toBeInTheDocument();
+    });
+
+    it('hides the sign-off queue when embedded', async () => {
+      mockGets(WAITING);
+      renderPage({ ...EMBED, onDone: vi.fn() });
+      await screen.findByRole('combobox', { name: 'Material' });
+      expect(screen.queryByText('Waiting to be checked')).not.toBeInTheDocument();
+    });
   });
 });

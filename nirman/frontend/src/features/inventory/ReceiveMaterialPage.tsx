@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import { useMemo, useState } from 'react';
 import { apiErrorDetail } from '../../shared/apiClient';
+import type { EmbedProps } from '../../shared/embed';
 import { EvidencePhotoField } from '../../shared/EvidencePhotoField';
 import { formatAmount, formatQuantity } from '../../shared/formatters';
 import { ReferenceNotice } from '../../shared/ReferenceNotice';
@@ -62,11 +63,11 @@ function emptyLine(): LineDraft {
  * where that happens, and it is on the same screen because at a small site it is often the
  * same person twenty minutes later.</p>
  */
-export function ReceiveMaterialPage() {
+export function ReceiveMaterialPage({ embed }: { embed?: EmbedProps | undefined } = {}) {
   const { hasPermission } = useAuth();
-  const [siteId, setSiteId] = useState('');
+  const [siteId, setSiteId] = useState(embed?.siteId ?? '');
   const [storeId, setStoreId] = useState('');
-  const [receiptDate, setReceiptDate] = useState(today());
+  const [receiptDate, setReceiptDate] = useState(embed?.date ?? today());
   const [challanNumber, setChallanNumber] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
@@ -86,7 +87,8 @@ export function ReceiveMaterialPage() {
   const units = useUnits();
   const create = useCreateReceipt();
   const nameMaterial = useAddFieldMaterial();
-  const pending = useReceipts(storeId || undefined, 'SUBMITTED');
+  // The store's sign-off queue, which the daily report does not show: it lists the day instead.
+  const pending = useReceipts(embed ? undefined : storeId || undefined, 'SUBMITTED');
 
   const canVerify = hasPermission('inventory:verify');
   const canPrice = hasPermission('inventory:price');
@@ -228,6 +230,7 @@ export function ReceiveMaterialPage() {
           setVehicleNumber('');
           setMaterialPhoto(null);
           setInvoicePhoto(null);
+          embed?.onDone();
         },
       },
     );
@@ -235,7 +238,7 @@ export function ReceiveMaterialPage() {
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h1">Receive material</Typography>
+      {!embed && <Typography variant="h1">Receive material</Typography>}
 
       <StorePicker
         siteId={siteId}
@@ -245,6 +248,7 @@ export function ReceiveMaterialPage() {
         onStoreChange={setStoreId}
         onDateChange={setReceiptDate}
         dateLabel="Received on"
+        fixed={Boolean(embed)}
       />
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
@@ -448,25 +452,29 @@ export function ReceiveMaterialPage() {
         </Typography>
       )}
 
-      <Divider sx={{ pt: 2 }} />
+      {!embed && (
+        <>
+          <Divider sx={{ pt: 2 }} />
 
-      <Typography variant="h2" sx={{ fontSize: '1.25rem' }}>
-        Waiting to be checked
-      </Typography>
-      {pending.isError && <Alert severity="error">{apiErrorDetail(pending.error)}</Alert>}
-      {pending.data?.content.length === 0 && (
-        <Typography color="text.secondary">Nothing is waiting at this store.</Typography>
+          <Typography variant="h2" sx={{ fontSize: '1.25rem' }}>
+            Waiting to be checked
+          </Typography>
+          {pending.isError && <Alert severity="error">{apiErrorDetail(pending.error)}</Alert>}
+          {pending.data?.content.length === 0 && (
+            <Typography color="text.secondary">Nothing is waiting at this store.</Typography>
+          )}
+          <Stack spacing={1}>
+            {(pending.data?.content ?? []).map((receipt) => (
+              <PendingReceipt
+                key={receipt.id}
+                receipt={receipt}
+                canVerify={canVerify}
+                canPrice={canPrice}
+              />
+            ))}
+          </Stack>
+        </>
       )}
-      <Stack spacing={1}>
-        {(pending.data?.content ?? []).map((receipt) => (
-          <PendingReceipt
-            key={receipt.id}
-            receipt={receipt}
-            canVerify={canVerify}
-            canPrice={canPrice}
-          />
-        ))}
-      </Stack>
     </Stack>
   );
 }
