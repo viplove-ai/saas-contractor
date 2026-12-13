@@ -195,7 +195,7 @@ export function LoginPage() {
 
             {/* The one place on the screen the legal entity is named; the brand does the rest. */}
             <Typography variant="caption" sx={{ textAlign: 'center', color: tokens.muted }}>
-              © 2026 Shivadri Projects LLP
+              © 2026 Shivadri Projects
             </Typography>
           </Stack>
         </form>

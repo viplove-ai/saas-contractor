@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, release]
+    branches: [main, release, ui-flow-redesign]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -105,3 +105,8 @@ jobs:
         with:
           name: playwright-report
           path: nirman/frontend/playwright-report/
+
+  # No automatic staging deploy. Staging runs only while somebody is testing on it — it is
+  # stopped (no machines) the rest of the time to cost nothing, and a deploy would start it
+  # again. Deploy by hand: nirman/scripts/staging.sh up, then flyctl deploy, or run
+  # deploy-staging.yml from the Actions tab.

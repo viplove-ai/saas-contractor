@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router-dom';
 import { AuthProvider } from '../features/auth/AuthContext';
 import { SyncProvider } from '../offline/SyncProvider';
 import { AppUpdateProvider } from '../shared/appUpdate';
+import { EnvironmentBadge } from '../shared/EnvironmentBadge';
 import { InstallPrompt } from '../shared/InstallPrompt';
 import { UpdatePrompt } from '../shared/UpdatePrompt';
 import { createQueryClient } from './queryClient';
@@ -43,6 +44,7 @@ export function App() {
             version is worth offering whether or not anybody is signed in.
           */}
           <UpdatePrompt />
+          <EnvironmentBadge />
         </AppUpdateProvider>
       </ThemeProvider>
     </QueryClientProvider>

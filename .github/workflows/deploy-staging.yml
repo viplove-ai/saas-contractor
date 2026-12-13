@@ -1,0 +1,76 @@
+name: Deploy staging
+
+# Staging is the rehearsal for production: same images, the prod Spring profile, and a Neon
+# branch that is a copy of production data — so a new Flyway migration runs against real rows
+# here first. CI calls it once a push to main or ui-flow-redesign has passed; it can also be run
+# by hand. Production (deploy.yml) is still started by hand.
+#
+#   API      https://shivadri-staging-api.fly.dev
+#   App      https://shivadri-staging.fly.dev
+on:
+  # Called by ci.yml once a push to main or ui-flow-redesign has passed every test job.
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: both
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which app to deploy
+        type: choice
+        options: [both, backend, frontend]
+        default: both
+
+# One staging deploy at a time; a newer push waits rather than cancelling a half-run migration.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    name: Deploy staging backend
+    if: inputs.target != 'frontend'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      # Under workflow_call this is the commit CI just tested.
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy
+        working-directory: nirman/backend
+        run: flyctl deploy --config fly.staging.toml --remote-only --wait-timeout 600
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_STAGING_BACKEND }}
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' https://shivadri-staging-api.fly.dev/actuator/health || true)
+            if [ "$code" = "200" ]; then echo "healthy"; exit 0; fi
+            echo "attempt $i: got $code"; sleep 6
+          done
+          echo "staging backend did not become healthy"; exit 1
+
+  frontend:
+    name: Deploy staging frontend
+    needs: backend
+    # Runs even when the backend job was skipped, but not if it failed.
+    if: always() && needs.backend.result != 'failure' && inputs.target != 'backend'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy
+        working-directory: nirman/frontend
+        run: flyctl deploy --config fly.staging.toml --remote-only --wait-timeout 600
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_STAGING_FRONTEND }}
+
+      - name: Smoke test
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://shivadri-staging.fly.dev/)
+          test "$code" = "200" || { echo "staging frontend returned $code"; exit 1; }

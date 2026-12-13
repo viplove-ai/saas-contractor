@@ -1,0 +1,39 @@
+# Fly.io config for the STAGING SPA — same image as fly.toml, pointed at the staging API.
+# Deploy with: flyctl deploy --config fly.staging.toml
+# Staging holds a copy of production data; the STAGING label (VITE_APP_ENV) is what keeps
+# anybody from entering real records into it.
+
+app = "shivadri-staging"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+  build-target = "prod"
+
+  [build.args]
+    VITE_API_BASE_URL = "/api/v1"
+    VITE_APP_ENV = "staging"
+
+[env]
+  # .flycast, not .internal: the API suspends when idle, and only the Fly proxy wakes it.
+  API_UPSTREAM = "shivadri-staging-api.flycast:80"
+  DNS_RESOLVER = "[fdaa::3]"
+
+[http_service]
+  internal_port = 80
+  force_https = true
+  auto_start_machines = true
+  auto_stop_machines = "suspend"
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "5s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

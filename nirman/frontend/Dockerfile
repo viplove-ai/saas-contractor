@@ -13,6 +13,9 @@ RUN npm ci
 COPY . .
 ARG VITE_API_BASE_URL=/api/v1
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# Empty in production; "staging" on the staging app puts a STAGING label on every screen.
+ARG VITE_APP_ENV=
+ENV VITE_APP_ENV=$VITE_APP_ENV
 RUN npm run build
 
 FROM nginx:1.27-alpine AS prod
