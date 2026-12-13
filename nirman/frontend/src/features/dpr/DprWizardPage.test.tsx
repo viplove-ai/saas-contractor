@@ -783,6 +783,37 @@ describe('DprWizardPage', () => {
     expect(put.mock.calls[0]![1]).toMatchObject({ version: 3 });
   });
 
+  it('keeps and sends a photograph picked while another is still going up', async () => {
+    const user = userEvent.setup({ delay: null });
+    let releaseFirst: () => void = () => {};
+    let photoLinks = 0;
+    post.mockImplementation((url: string) => {
+      if (url === '/attachments') return Promise.resolve({ data: { id: 'att-x' } });
+      if (url === '/dprs/dpr-1/photos') {
+        photoLinks += 1;
+        const reply = { data: { ...NEW_DRAFT, photos: [] } };
+        return photoLinks === 1
+          ? new Promise((resolve) => { releaseFirst = () => resolve(reply); })
+          : Promise.resolve(reply);
+      }
+      return Promise.resolve({ data: NEW_DRAFT });
+    });
+    renderPage();
+    await ready();
+    await openStep(user, 'Photographs');
+    await user.upload(screen.getByLabelText('Add photographs'), sitePhoto());
+    await waitFor(() => expect(photoLinks).toBe(1));
+    await user.upload(
+      screen.getByLabelText('Add photographs'),
+      new File([new Uint8Array([4])], 'second.jpg', { type: 'image/jpeg' }),
+    );
+    // The handover must wait for the uploads rather than race them.
+    expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
+    releaseFirst();
+
+    await waitFor(() => expect(photoLinks).toBe(2));
+  });
+
   it('will not hand the day over without a photograph, and says why', async () => {
     const user = userEvent.setup({ delay: null });
     renderPage();

@@ -283,6 +283,8 @@ export function DprWizardPage() {
   const [navNote, setNavNote] = useState<string | null>(null);
   const [navError, setNavError] = useState<string | null>(null);
   const muster = useRef<MusterHandle>(null);
+  // The photographs as they stand now, for an upload that started before the latest pick.
+  const photosRef = useRef<File[]>([]);
   const [sendBackReason, setSendBackReason] = useState('');
 
   const { hasPermission } = useAuth();
@@ -709,7 +711,15 @@ export function DprWizardPage() {
     setMovingNow(true);
     try {
       const draft = await saveDraft();
-      await uploadPhotos(draft.id, next);
+      // Keep sending while more were picked during the upload: a supervisor takes three
+      // pictures in a row, and the second and third arrive while the first is going up.
+      const tried = new Set<File>();
+      let batch = next;
+      while (batch.length > 0) {
+        batch.forEach((file) => tried.add(file));
+        await uploadPhotos(draft.id, batch);
+        batch = photosRef.current.filter((file) => !tried.has(file));
+      }
     } catch (caught) {
       setPhotoError(
         noAnswer(caught)
@@ -818,11 +828,30 @@ export function DprWizardPage() {
         failed.push(file);
       }
     }
-    setPhotos(failed);
+    // Only what was sent leaves the list: a photograph picked while these were going up is
+    // still waiting, and replacing the list with the failures would drop it without a word.
+    setPhotos((current) => current.filter((file) => !files.includes(file) || failed.includes(file)));
     if (failed.length > 0) {
       setPhotoError(
         `${failed.length} photograph(s) did not go up. The report is saved — try them again.`,
       );
+    }
+  }
+
+  /** Runs one of the two last acts alone: never beside a step save or a photograph going up. */
+  async function exclusively(work: () => Promise<void>) {
+    if (moving.current) {
+      return;
+    }
+    moving.current = true;
+    setMovingNow(true);
+    try {
+      await work();
+    } catch {
+      // Said by the mutation's own error above the steps.
+    } finally {
+      moving.current = false;
+      setMovingNow(false);
     }
   }
 
@@ -883,6 +912,7 @@ export function DprWizardPage() {
   */
   const photographsOnReport = (saved?.photos.length ?? 0) + photos.length;
   const photographMissing = photographsOnReport === 0;
+  photosRef.current = photos;
   const onLastStep = activeStep === steps.length - 1;
   // Until the day has loaded there is nothing to save it into; a lost day needs its cause
   // before it can be saved; and a draft already covering the day needs an answer first.
@@ -1276,8 +1306,10 @@ export function DprWizardPage() {
               {!handedOver && (
                 <Button
                   variant="contained"
-                  onClick={() => void saveAndSubmit()}
-                  disabled={busy || blocked || !siteId || causeMissing || photographMissing}
+                  onClick={() => void exclusively(saveAndSubmit)}
+                  disabled={
+                    busy || movingNow || blocked || !siteId || causeMissing || photographMissing
+                  }
                 >
                   Hand over
                 </Button>
@@ -1294,8 +1326,8 @@ export function DprWizardPage() {
                   </Button>
                   <Button
                     variant="contained"
-                    onClick={() => void saveAndSign()}
-                    disabled={busy || !siteId}
+                    onClick={() => void exclusively(saveAndSign)}
+                    disabled={busy || movingNow || !siteId}
                   >
                     Sign
                   </Button>
