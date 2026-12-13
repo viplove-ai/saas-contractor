@@ -5,7 +5,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../../app/queryClient';
 import { offlineDb } from '../../offline/db';
-import { MarkAttendancePage } from './MarkAttendancePage';
+import { createRef } from 'react';
+import { MarkAttendancePage, type MusterHandle } from './MarkAttendancePage';
 import type { Roster, Site } from './types';
 
 const get = vi.fn();
@@ -375,5 +376,54 @@ describe('MarkAttendancePage', () => {
 
     // Nothing to mark means nothing that marks: the roll and its buttons stay away.
     expect(screen.queryByRole('button', { name: 'Mark all present' })).not.toBeInTheDocument();
+  });
+  describe('inside the daily report', () => {
+    function renderEmbedded(ref: React.RefObject<MusterHandle>) {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <MarkAttendancePage ref={ref} embed={{ siteId: 'site-a', date: '2026-12-10' }} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    }
+
+    it('saves the marks when its host asks', async () => {
+      const ref = createRef<MusterHandle>();
+      const user = userEvent.setup({ delay: null });
+      renderEmbedded(ref);
+      await screen.findByText('Karam Singh');
+
+      const karamRow = screen.getByText('Karam Singh').closest('.MuiPaper-root') as HTMLElement;
+      await user.click(within(karamRow).getByRole('button', { name: 'P' }));
+      await ref.current!.flush();
+
+      expect(post).toHaveBeenCalledOnce();
+      const [url, body] = post.mock.calls[0] as [
+        string,
+        { siteId: string; date: string; entries: { workerId: string }[] },
+      ];
+      expect(url).toBe('/attendance/bulk');
+      expect(body.siteId).toBe('site-a');
+      expect(body.date).toBe('2026-12-10');
+      expect(body.entries).toHaveLength(1);
+    });
+
+    it('shows no save button when embedded', async () => {
+      renderEmbedded(createRef<MusterHandle>());
+      await screen.findByText('Karam Singh');
+      expect(screen.queryByRole('button', { name: /Save .*mark/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send for verification' })).toBeInTheDocument();
+    });
+
+    it('flush does nothing with no marks', async () => {
+      const ref = createRef<MusterHandle>();
+      renderEmbedded(ref);
+      await screen.findByText('Karam Singh');
+      await ref.current!.flush();
+      expect(post).not.toHaveBeenCalled();
+    });
   });
 });

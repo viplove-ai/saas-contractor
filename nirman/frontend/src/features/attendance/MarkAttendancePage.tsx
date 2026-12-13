@@ -12,7 +12,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { forwardRef, type ForwardedRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { inkEdge } from '../../app/sketch';
 import { apiErrorDetail } from '../../shared/apiClient';
@@ -50,14 +50,33 @@ type Draft = MarkDraft & { id: string };
  * And nothing is sent until Save, so a tap on the wrong row costs a correction on screen
  * rather than a round trip.</p>
  */
-export function MarkAttendancePage() {
-  const [date, setDate] = useState(today());
+/** What the daily report holds on to when it shows the muster as one of its steps. */
+export interface MusterHandle {
+  /** Saves the marks not yet sent; resolves at once when there are none. */
+  flush(): Promise<void>;
+}
+
+interface MusterEmbed {
+  siteId: string;
+  date: string;
+  /** The engineer reads the supervisor's half of the day; he does not mark it. */
+  readOnly?: boolean | undefined;
+}
+
+function MusterRoll(
+  { embed }: { embed?: MusterEmbed | undefined },
+  ref: ForwardedRef<MusterHandle>,
+) {
+  const [pickedDate, setDate] = useState(today());
+  const date = embed?.date ?? pickedDate;
   const [drafts, setDrafts] = useState<Map<string, Draft>>(new Map());
   const [openWorker, setOpenWorker] = useState<RosterEntry | null>(null);
 
   const sites = useSites();
   // The site the day screen was on, not whichever one sorts first.
-  const [siteId, setSiteId] = useSelectedSite(sites.data);
+  const [selectedSiteId, setSiteId] = useSelectedSite(sites.data);
+  // Inside the daily report the site and day are the report's.
+  const siteId = embed?.siteId ?? selectedSiteId;
   const roster = useRoster(siteId || undefined, date);
   const site = sites.data?.find((candidate) => candidate.id === siteId);
   // Named now rather than when the queue is read: by then this screen is gone and the sync
@@ -73,7 +92,7 @@ export function MarkAttendancePage() {
   // Memoised so the fallback empty array is not a fresh reference on every render, which
   // would invalidate the counts below each time.
   const entries = useMemo(() => roster.data?.entries ?? [], [roster.data]);
-  const locked = roster.data?.periodLocked ?? false;
+  const locked = (roster.data?.periodLocked ?? false) || Boolean(embed?.readOnly);
   const standardShiftHours = roster.data?.standardShiftHours ?? 0;
   const lateCount = useMemo(
     () => entries.filter((entry) => entry.postedFrom != null).length,
@@ -145,6 +164,24 @@ export function MarkAttendancePage() {
     });
   };
 
+  /*
+    The report saves the muster when its user moves to another step, which can be many times
+    over one roll. The marks keep their ids, so a second send would be harmless — but it would
+    be a round trip for nothing on a site connection, so the set last sent is remembered.
+  */
+  const lastFlushed = useRef<Map<string, Draft> | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      async flush() {
+        if (locked || drafts.size === 0 || lastFlushed.current === drafts) return;
+        await save.mutateAsync(drafts);
+        lastFlushed.current = drafts;
+      },
+    }),
+    [locked, drafts, save],
+  );
+
   const saved = save.data;
   const sent = saved && saved.outcome === 'SENT' ? saved.result : null;
   const queued = saved && saved.outcome === 'QUEUED' ? saved : null;
@@ -152,35 +189,37 @@ export function MarkAttendancePage() {
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h1">Mark attendance</Typography>
+      {!embed && <Typography variant="h1">Mark attendance</Typography>}
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField
-          select
-          label="Site"
-          value={siteId}
-          onChange={(e) => setSiteId(e.target.value)}
-          sx={{ minWidth: 200 }}
-        >
-          {(sites.data ?? []).map((site) => (
-            <MenuItem key={site.id} value={site.id}>
-              {site.code} — {site.name}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="Date"
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          InputLabelProps={{ shrink: true }}
-        />
-      </Stack>
+      {!embed && (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <TextField
+            select
+            label="Site"
+            value={siteId}
+            onChange={(e) => setSiteId(e.target.value)}
+            sx={{ minWidth: 200 }}
+          >
+            {(sites.data ?? []).map((site) => (
+              <MenuItem key={site.id} value={site.id}>
+                {site.code} — {site.name}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            label="Date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            InputLabelProps={{ shrink: true }}
+          />
+        </Stack>
+      )}
 
       {roster.isLoading && <CircularProgress />}
       {roster.isError && <Alert severity="error">{apiErrorDetail(roster.error)}</Alert>}
 
-      {locked && (
+      {roster.data?.periodLocked && (
         <Alert severity="warning">
           This month is closed for attendance. Nothing can be entered or changed.
         </Alert>
@@ -190,7 +229,7 @@ export function MarkAttendancePage() {
         into is one whose report the office has approved. Said once at the top rather than
         discovered as a missing name.
       */}
-      {roster.data?.reportApproved && !locked && (
+      {roster.data?.reportApproved && !roster.data.periodLocked && (
         <Alert severity="info">
           The office has approved this day&apos;s report. Men posted to the site later cannot be
           added to it.
@@ -372,15 +411,18 @@ export function MarkAttendancePage() {
           {submit.isError && <Alert severity="error">{apiErrorDetail(submit.error)}</Alert>}
 
           <Stack direction="row" spacing={2}>
-            <Button
-              variant="contained"
-              color="secondary"
-              disabled={locked || drafts.size === 0 || save.isPending}
-              onClick={() => save.mutate(drafts)}
-              sx={{ minHeight: 48 }}
-            >
-              {save.isPending ? 'Saving…' : `Save ${drafts.size} mark(s)`}
-            </Button>
+            {/* Inside the report the marks are saved by moving to another step. */}
+            {!embed && (
+              <Button
+                variant="contained"
+                color="secondary"
+                disabled={locked || drafts.size === 0 || save.isPending}
+                onClick={() => save.mutate(drafts)}
+                sx={{ minHeight: 48 }}
+              >
+                {save.isPending ? 'Saving…' : `Save ${drafts.size} mark(s)`}
+              </Button>
+            )}
             <Button
               variant="outlined"
               disabled={locked || submit.isPending}
@@ -419,6 +461,8 @@ export function MarkAttendancePage() {
     </Stack>
   );
 }
+
+export const MarkAttendancePage = forwardRef(MusterRoll);
 
 /** Trims the float noise a subtraction leaves behind — 9 − 7 is 2, not 2.0000000000000004. */
 function round2(value: number): number {
