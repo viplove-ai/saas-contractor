@@ -49,6 +49,7 @@ import {
   useUpdateDpr,
 } from './api';
 import { OutsourcedLabourCard, PhotoCard } from './DayEntry';
+import { ExpensesStep, MaterialReceivedStep } from './DayRecordsStep';
 import { causeLabel, causeNeedsNote, isWritable, NON_OPERATIONAL_CAUSES } from './types';
 import type {
   Dpr,
@@ -1021,12 +1022,26 @@ export function DprWizardPage() {
       {navError && !error && <Alert severity="error">{navError}</Alert>}
       {navNote && <Alert severity="info">{navNote}</Alert>}
 
-      {steps[activeStep] === MATERIAL_STEP && (
-        <Typography color="text.secondary">What arrived at the site today.</Typography>
+      {/*
+        The day's deliveries and bills, read from the store and the bill book by site and day.
+        Entered here or on their own tabs, they are the same rows and show in both places.
+        They stay open after the handover, as they always have: a lorry at half past six is a
+        delivery whether or not the report has gone.
+      */}
+      {steps[activeStep] === MATERIAL_STEP && siteId && (
+        <MaterialReceivedStep
+          siteId={siteId}
+          date={reportDate}
+          canAdd={!closed && hasPermission('inventory:receive')}
+        />
       )}
 
-      {steps[activeStep] === EXPENSE_STEP && (
-        <Typography color="text.secondary">What was spent at the site today.</Typography>
+      {steps[activeStep] === EXPENSE_STEP && siteId && (
+        <ExpensesStep
+          siteId={siteId}
+          date={reportDate}
+          canAdd={!closed && hasPermission('expense:create')}
+        />
       )}
 
       {steps[activeStep] === DAY_STEP && (

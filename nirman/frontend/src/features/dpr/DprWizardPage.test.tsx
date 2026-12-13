@@ -226,6 +226,9 @@ function mockGets(data: DprPrefill = prefill(), report: Dpr = existingDraft()) {
   get.mockImplementation((url: string) => {
     if (url === '/work-logs') return Promise.resolve({ data: workDay });
     if (url === '/attendance/roster') return Promise.resolve({ data: EMPTY_ROSTER });
+    if (url === '/inventory/goods-receipts' || url === '/expenses') {
+      return Promise.resolve({ data: { content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 } });
+    }
     if (url === '/work-logs/items') return Promise.resolve({ data: [] });
     if (url === '/skill-categories') return Promise.resolve({ data: [] });
     if (url === '/sites') return Promise.resolve({ data: SITES });
@@ -313,6 +316,16 @@ describe('DprWizardPage', () => {
     await openStep(user, 'Did the site work?');
     await user.click(screen.getByRole('button', { name: 'No work today' }));
     expect(screen.queryByRole('button', { name: 'Work done' })).not.toBeInTheDocument();
+  });
+
+  it('opens on the day’s deliveries, then its bills', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    expect(await screen.findByText('Nothing received today yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add delivery' })).toBeInTheDocument();
+    await openStep(user, 'Expenses');
+    expect(await screen.findByText('No expenses today yet.')).toBeInTheDocument();
   });
 
   it('saves when Next is pressed', async () => {

@@ -849,7 +849,7 @@ function isSendable(status: ExpenseWorkflow): boolean {
   return status === 'DRAFT' || status === 'RETURNED' || status === 'REJECTED';
 }
 
-function chipStatus(status: ExpenseWorkflow): RecordStatus {
+export function chipStatus(status: ExpenseWorkflow): RecordStatus {
   switch (status) {
     case 'SUBMITTED':
     case 'L1_APPROVED':
