@@ -463,7 +463,7 @@ export function useAttachDprPhoto() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return (
-        await apiClient.post(`/dprs/${input.dprId}/photos`, {
+        await apiClient.post<Dpr>(`/dprs/${input.dprId}/photos`, {
           attachmentId: created.data.id,
           caption: input.caption || undefined,
         })

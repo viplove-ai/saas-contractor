@@ -693,6 +693,35 @@ export function DprWizardPage() {
    *
    * <p>A signed or closed report is read, not written, so moving through it saves nothing.</p>
    */
+  /**
+   * A photograph goes up the moment it is picked, not with a later save: it is the one part of
+   * the report that cannot be typed in again from memory, and a phone put back in a pocket is
+   * where it would otherwise stay. Taking one off the list before it went up only drops it.
+   */
+  async function pickPhotos(next: File[]) {
+    const added = next.filter((file) => !photos.includes(file));
+    setPhotos(next);
+    // A save already under way would race this one; the picture goes up with the next move.
+    if (closed || !siteId || added.length === 0 || moving.current) {
+      return;
+    }
+    moving.current = true;
+    setMovingNow(true);
+    try {
+      const draft = await saveDraft();
+      await uploadPhotos(draft.id, next);
+    } catch (caught) {
+      setPhotoError(
+        noAnswer(caught)
+          ? 'No signal. The photographs stay on this screen and go up when you next move with a signal.'
+          : apiErrorDetail(caught),
+      );
+    } finally {
+      moving.current = false;
+      setMovingNow(false);
+    }
+  }
+
   async function goTo(next: number) {
     if (moving.current || next === activeStep) {
       return;
@@ -774,15 +803,17 @@ export function DprWizardPage() {
    * did not go up is worth saying out loud and worth trying again, and it is not worth
    * throwing away a day's typing over.</p>
    */
-  async function uploadPhotos(dprId: string) {
-    if (photos.length === 0) {
+  async function uploadPhotos(dprId: string, files: File[] = photos) {
+    if (files.length === 0) {
       return;
     }
     setPhotoError(null);
     const failed: File[] = [];
-    for (const file of photos) {
+    for (const file of files) {
       try {
-        await attachPhoto.mutateAsync({ dprId, siteId, file });
+        // The report comes back carrying the photograph and a new version; keeping it is
+        // what lets the next save go over this one rather than be refused as stale.
+        setSaved(await attachPhoto.mutateAsync({ dprId, siteId, file }));
       } catch {
         failed.push(file);
       }
@@ -1174,7 +1205,7 @@ export function DprWizardPage() {
 
         <PhotoCard
           files={photos}
-          onChange={setPhotos}
+          onChange={(next) => void pickPhotos(next)}
           uploaded={saved?.photos ?? []}
           siteCode={sites.data?.find((site) => site.id === siteId)?.code}
           reportDate={reportDate}

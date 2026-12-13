@@ -284,7 +284,17 @@ describe('DprWizardPage', () => {
     URL.createObjectURL = vi.fn(() => 'blob:photo');
     URL.revokeObjectURL = vi.fn();
     mockGets();
-    post.mockResolvedValue({ data: NEW_DRAFT });
+    // Attaching a photograph answers with the report, now carrying it and a new version.
+    post.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === '/attachments'
+            ? { id: 'att-1' }
+            : url === '/dprs/dpr-1/photos'
+              ? { ...NEW_DRAFT, version: 3, photos: [{ id: 'ph-1', attachmentId: 'att-1', sizeBytes: 3, sortOrder: 0 }] }
+              : NEW_DRAFT,
+      }),
+    );
     put.mockResolvedValue({ data: { ...NEW_DRAFT, version: 2 } });
   });
 
@@ -740,6 +750,37 @@ describe('DprWizardPage', () => {
       expect(post.mock.calls.map((call) => call[0])).toContain('/dprs/dpr-1/submit'),
     );
     expect(put).toHaveBeenCalled();
+  });
+
+  it('sends a photograph as soon as it is picked', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Photographs');
+    post.mockClear();
+    put.mockClear();
+    await user.upload(screen.getByLabelText('Add photographs'), sitePhoto());
+
+    await waitFor(() =>
+      expect(post.mock.calls.map((call) => call[0])).toEqual(['/attachments', '/dprs/dpr-1/photos']),
+    );
+    expect(put).toHaveBeenCalledOnce();
+  });
+
+  it('saves over the version the photograph left, not the one before it', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Photographs');
+    await user.upload(screen.getByLabelText('Add photographs'), sitePhoto());
+    await waitFor(() =>
+      expect(post.mock.calls.map((call) => call[0])).toContain('/dprs/dpr-1/photos'),
+    );
+    put.mockClear();
+    await openStep(user, 'Work done');
+
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    expect(put.mock.calls[0]![1]).toMatchObject({ version: 3 });
   });
 
   it('will not hand the day over without a photograph, and says why', async () => {
