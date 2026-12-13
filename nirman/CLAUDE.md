@@ -210,7 +210,9 @@ if the tests pass:
   it, a supplier, an invoice number, a rate the office puts on days later and the two photographs
   V52 demands while the lorry is still at the gate, and a card built for a quick line got
   deliveries typed from memory in the evening with no paper behind them. So `/inventory/receive`
-  and `/inventory/issue` own it and the wizard links to them. **The report loses nothing**,
+  and `/inventory/issue` own it — and the report's **first step, Material received**, lists the
+  day's receipts by site and date and opens that **same full form** (`ReceiveMaterialPage` with
+  `embed`, site and date pinned), never a quick line. **The report loses nothing**,
   because the printed material table is read from the store's ledger at the moment the PDF is
   asked for rather than out of the frozen snapshot — a lorry booked in at half past nine at night
   against a report verified at six prints on the copy downloaded next morning, and the line above
@@ -243,7 +245,8 @@ if the tests pass:
   through the entry cards the muster and the bills still missing — and hands it over; the
   engineer records what was *built* and signs. **The line runs where claiming does**: a quantity
   is a claim against the contract and a mixer's running hours are not, which is why plant is the
-  supervisor's and sits on step one beside the weather rather than under the work.
+  supervisor's. It sits on the Work done step as **one list for the day**, below the items and
+  never tied to one: being beside the work on screen does not make its hours a claim.
   `dpr:draft` and `dpr:verify` already named those two people, so the line
   needed no new permission, only enforcement in `DprService.update`: a caller without
   `dpr:verify` may not write work items or the narrative, and a `SUBMITTED` report is writable by
@@ -255,9 +258,9 @@ if the tests pass:
   check sits on `decide` rather than `submit`: nobody has written the work half at handover time.
 - **Work is recorded by item, and the supervisor's quantity is a report, never a claim.**
   `work_logs` (V66, docs/11) ties one contract item at one site on one day to how much was done
-  and who did it. It is entered on the **first step of the daily report** ("Work done",
+  and who did it. It is entered on the daily report's **Work done step** (the fourth of five,
   `worklog/WorkDoneStep`), for the supervisor and the engineer alike — there is no separate
-  screen, and each item saves to the log the moment it is done, so the step can be filled in
+  screen, and each item saves to the log the moment it is closed with **Done**, so the step can be filled in
   through the day on a draft nobody has saved. It relaxes the two-author rule above in exactly
   one place: a `dpr:draft` holder writes a **`reported_quantity`** on a log — never the
   report's work line. The engineer reads the same list with a **Measured** box against each
@@ -287,9 +290,22 @@ if the tests pass:
   handover and nowhere else: a draft still saves without one, because what is refused is
   handing over an account of a day with nothing behind it and not writing one down, and reports
   handed over before the rule existed are untouched by it. The wizard holds the button and says
-  why beside it — the alert is next to the button rather than only next to the camera, because
-  an engineer writing the whole report himself hands it over from the observations step, three
-  scrolls from the photograph card.
+  why beside it, on the **Photographs step**, which is the last of the five and where the
+  button lives.
+- **The daily report is five steps, and moving between them is the save.** Material received,
+  Expenses, Did the site work? (the operational question, the weather and the muster, embedded
+  through `MarkAttendancePage`'s `MusterHandle`), Work done (items, external labour, plant), and
+  Photographs (the day in figures, the photographs, the engineer's two observations, and the one
+  button — **Hand over**, or **Sign** on a report handed to the engineer). The same five for both
+  authors; a day the site did not work drops Work done. **There is no Save button anywhere**:
+  Next, Back and a tap on the step bar all go through `goTo`, which saves the step being left
+  (the muster, the report's own half, waiting photographs, plant rates). A save that gets **no
+  answer** moves on with a note — the site has no signal half the evening and what was typed is
+  still on screen; a save the server **refuses** holds him on the step with its reason. The new
+  report's id is fixed when the day opens, and a save in flight blocks the next, so fast taps
+  make one report. A photograph goes up the moment it is picked, and the report the server
+  answers with is kept, because its version moved. Spec:
+  `docs/superpowers/specs/2026-12-13-daily-report-five-steps-design.md`.
 - **A project's gallery is its reports, read the other way round.** The report is where a site
   is photographed — it is refused at handover without one — so every picture of the work was
   already on file, one report at a time, findable only by knowing the day. `GET /dprs/photos`

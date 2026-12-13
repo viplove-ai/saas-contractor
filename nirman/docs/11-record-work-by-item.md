@@ -9,6 +9,10 @@ same list — each item carries the site's reported figure and his Measured box 
 replaces his old free-text work step. The screen sections below still describe the content of
 the step.
 
+**Changed again (2026-12-13):** the report is now five steps and Work done is the fourth — see
+`docs/superpowers/specs/2026-12-13-daily-report-five-steps-design.md`. Items close with
+**Done**, which saves them; plant is the day's list on the same step.
+
 ## What changes
 
 Today a site's day is entered register by register — the muster, the store, the bill book —
