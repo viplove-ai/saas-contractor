@@ -1058,6 +1058,81 @@ class DprWorkflowIntegrationTest extends AbstractIntegrationTest {
         assertThat(body.length).isGreaterThan(1000);
     }
 
+    /**
+     * What V67 added, on paper: "nothing came" is said, ad hoc work carries its own quantity and
+     * unit and claims nothing, and the conditions nobody is asked for any more leave no heading.
+     */
+    @Test
+    @DisplayName("no material, ad hoc work and no weather print as they were answered")
+    void theSimplifiedReportPrints() throws Exception {
+        String supervisor = loginToken("vivek");
+        String engineer = loginToken("uttam");
+        String id = openDay(supervisor, freeDay(), "\"noMaterialReceived\":true");
+        assertThat(report(supervisor, id).get("noMaterialReceived").asBoolean()).isTrue();
+        // An older app does not send the answer, and must not wipe it.
+        mockMvc.perform(put("/api/v1/dprs/" + id)
+                        .header("Authorization", "Bearer " + supervisor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":%d}".formatted(
+                                report(supervisor, id).get("version").asLong())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.noMaterialReceived").value(true));
+        submit(supervisor, id);
+
+        JsonNode handedOver = report(engineer, id);
+        String unit = jdbc.queryForObject("""
+                SELECT u.id::text FROM units u JOIN sites s ON s.org_id = u.org_id
+                WHERE s.id = ?::uuid ORDER BY u.code LIMIT 1""", String.class, SITE_A);
+        String unitCode = jdbc.queryForObject("SELECT code FROM units WHERE id = ?::uuid",
+                String.class, unit);
+        mockMvc.perform(put("/api/v1/dprs/" + id)
+                        .header("Authorization", "Bearer " + engineer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"workItems":[{"activity":"Site clearance","quantity":40,"unitId":"%s"}],
+                                 "version":%d}""".formatted(unit, handedOver.get("version").asLong())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workItems[0].unitCode").value(unitCode))
+                .andExpect(jsonPath("$.workItems[0].measured").value(false));
+        verify(engineer, id);
+        assertThat(entriesFor(id)).isZero();
+
+        byte[] pdf = mockMvc.perform(get("/api/v1/dprs/" + id + "/pdf")
+                        .header("Authorization", "Bearer " + engineer))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        try (var document = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+            String text = new org.apache.pdfbox.text.PDFTextStripper().getText(document);
+            assertThat(text).contains("No material received today", "Site clearance", "40 " + unitCode);
+            assertThat(text).doesNotContain("Weather", "Temperature");
+        }
+    }
+
+    /** The store is the authority: a lorry on file means "nothing came" is no longer true. */
+    @Test
+    @DisplayName("a delivery on file clears the answer that no material came")
+    void aDeliveryClearsNoMaterial() throws Exception {
+        String supervisor = loginToken("vivek");
+        LocalDate day = freeDay();
+        String material = jdbc.queryForObject(
+                "SELECT id::text FROM materials WHERE deleted_at IS NULL ORDER BY code LIMIT 1",
+                String.class);
+        String unit = jdbc.queryForObject(
+                "SELECT base_unit_id::text FROM materials WHERE id = ?::uuid", String.class, material);
+        String grn = UUID.randomUUID().toString();
+        mockMvc.perform(post("/api/v1/inventory/goods-receipts")
+                        .header("Authorization", "Bearer " + supervisor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MovementEvidence.onReceipt(mockMvc, objectMapper, supervisor, """
+                                {"id":"%s","storeId":"%s","receiptDate":"%s",
+                                 "lines":[{"materialId":"%s","unitId":"%s","quantity":4}]}"""
+                                .formatted(grn, STORE_A, day, material, unit))))
+                .andExpect(status().isCreated());
+
+        String id = openDay(supervisor, day, "\"noMaterialReceived\":true");
+        assertThat(report(supervisor, id).get("noMaterialReceived").asBoolean()).isFalse();
+    }
+
     /** Site scope fences the print route like every other read. */
     @Test
     @DisplayName("a supervisor cannot print a report from a site he is not posted to")

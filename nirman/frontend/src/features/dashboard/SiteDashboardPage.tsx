@@ -78,7 +78,7 @@ const WORK_ITEM_COLUMNS: RecordColumn<WorkItemRow>[] = [
 const OUTSOURCED_TRADE_COLUMNS: RecordColumn<OutsourcedTradeRow>[] = [
   {
     key: 'trade',
-    header: 'Trade',
+    header: 'Worker type',
     card: 'title',
     cell: (trade) => (
       <>
@@ -335,7 +335,7 @@ export function SiteDashboardPage() {
                   rowKey={(trade) =>
                     `${trade.skillCategoryId}-${trade.labourSupplierId ?? 'unnamed'}`
                   }
-                  ariaLabel="External labour by trade"
+                  ariaLabel="External labour by type of worker"
                 />
               )}
             </Paper>

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExpensesStep, MaterialReceivedStep } from './DayRecordsStep';
@@ -95,6 +96,21 @@ function renderStep(ui: React.ReactElement) {
   );
 }
 
+/** The step with its answer held above it, as the wizard holds it. */
+function Material({ canAdd = true, canAnswer = true, said }: { canAdd?: boolean; canAnswer?: boolean; said?: boolean }) {
+  const [answer, setAnswer] = useState<boolean | undefined>(said);
+  return (
+    <MaterialReceivedStep
+      siteId="site-a"
+      date="2026-12-10"
+      canAdd={canAdd}
+      noMaterial={answer}
+      canAnswer={canAnswer}
+      onAnswer={setAnswer}
+    />
+  );
+}
+
 describe('the daily report’s record steps', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -110,7 +126,7 @@ describe('the daily report’s record steps', () => {
 
   it('lists the day’s deliveries', async () => {
     receipts = [DELIVERY];
-    renderStep(<MaterialReceivedStep siteId="site-a" date="2026-12-10" canAdd />);
+    renderStep(<Material canAdd />);
 
     expect(await screen.findByText('GRN-2026-0012')).toBeInTheDocument();
     expect(screen.getByText(/Challan SS\/856/)).toBeInTheDocument();
@@ -139,9 +155,10 @@ describe('the daily report’s record steps', () => {
 
   it('opens the delivery form and closes it when the delivery is booked', async () => {
     const user = userEvent.setup({ delay: null });
-    renderStep(<MaterialReceivedStep siteId="site-a" date="2026-12-10" canAdd />);
+    renderStep(<Material canAdd />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add delivery' }));
+    await user.click(await screen.findByRole('button', { name: 'Yes, material received' }));
+    await user.click(await screen.findByRole('button', { name: 'Add material' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Photograph the material');
     expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
@@ -156,19 +173,37 @@ describe('the daily report’s record steps', () => {
   });
 
   it('offers no Add without the permission', async () => {
-    renderStep(<MaterialReceivedStep siteId="site-a" date="2026-12-10" canAdd={false} />);
-    await screen.findByText('Nothing received today yet.');
-    expect(screen.queryByRole('button', { name: 'Add delivery' })).not.toBeInTheDocument();
+    renderStep(<Material canAdd={false} said={false} />);
+    await screen.findByText('No material added yet.');
+    expect(screen.queryByRole('button', { name: 'Add material' })).not.toBeInTheDocument();
   });
 
-  it('says nothing was received or spent yet when the lists are empty', async () => {
-    renderStep(
-      <>
-        <MaterialReceivedStep siteId="site-a" date="2026-12-10" canAdd />
-        <ExpensesStep siteId="site-a" date="2026-12-10" canAdd />
-      </>,
-    );
-    expect(await screen.findByText('Nothing received today yet.')).toBeInTheDocument();
+  it('asks whether material came, and offers to add it only when it did', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderStep(<Material />);
+    const none = await screen.findByRole('button', { name: 'No material received today' });
+    const received = screen.getByRole('button', { name: 'Yes, material received' });
+    expect(none).toHaveAttribute('aria-pressed', 'false');
+    expect(received).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(none);
+    expect(none).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Add material' })).not.toBeInTheDocument();
+
+    await user.click(received);
+    expect(screen.getByRole('button', { name: 'Add material' })).toBeInTheDocument();
+  });
+
+  it('does not let "no material" stand over a delivery on file', async () => {
+    receipts = [DELIVERY];
+    renderStep(<Material said />);
+    await screen.findByText('GRN-2026-0012');
+    expect(screen.getByRole('button', { name: 'No material received today' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Yes, material received' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('says nothing was spent yet when the list is empty', async () => {
+    renderStep(<ExpensesStep siteId="site-a" date="2026-12-10" canAdd />);
     expect(await screen.findByText('No expenses today yet.')).toBeInTheDocument();
   });
 });

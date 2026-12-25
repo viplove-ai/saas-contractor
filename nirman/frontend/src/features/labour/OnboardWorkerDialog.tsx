@@ -138,7 +138,7 @@ export function OnboardWorkerDialog({ open, defaultSiteId, onClose }: Props) {
             control={control}
             name="skillCategoryId"
             render={({ field }) => (
-              <TextField {...field} select label="Trade (optional)">
+              <TextField {...field} select label="Type of worker (optional)">
                 <MenuItem value="">Not set</MenuItem>
                 {(skills.data ?? [])
                   .filter((skill) => skill.active)

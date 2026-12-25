@@ -75,7 +75,7 @@ export function PaymentsRegisterPage() {
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const categories = useExpenseCategories();
+  const categories = useExpenseCategories({ retired: true });
   const vendors = useVendors();
   const reallocate = useAllocateExpense();
 

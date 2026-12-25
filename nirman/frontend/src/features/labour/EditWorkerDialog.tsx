@@ -241,7 +241,7 @@ export function EditWorkerDialog({ worker, onClose, onRevise, onTransfer, onShar
             control={control}
             name="skillCategoryId"
             render={({ field }) => (
-              <TextField {...field} select label="Trade">
+              <TextField {...field} select label="Type of worker">
                 <MenuItem value="">Not set</MenuItem>
                 {(skills.data ?? [])
                   .filter((skill) => skill.active || skill.id === worker?.skillCategoryId)

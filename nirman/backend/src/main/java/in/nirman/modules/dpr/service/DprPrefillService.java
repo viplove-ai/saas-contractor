@@ -132,6 +132,11 @@ public class DprPrefillService {
                 inventory.day(siteId, date), expenses.day(siteId, date));
     }
 
+    /** Whether a delivery is booked for the day, which "no material received" cannot stand over. */
+    boolean deliveryBooked(UUID siteId, LocalDate date) {
+        return inventory.deliveryBooked(siteId, date);
+    }
+
     /**
      * The day as the three modules see it. Labour arrives twice because a site can have
      * both kinds at once — our own men on the muster roll and a contractor's gang counted at

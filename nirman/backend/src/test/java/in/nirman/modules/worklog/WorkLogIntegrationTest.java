@@ -242,7 +242,58 @@ class WorkLogIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isUnprocessableEntity());
     }
 
+    @Test
+    @DisplayName("ad hoc work is recorded in its own words, once a day, and is never a suggestion")
+    void adhocWork() throws Exception {
+        String supervisor = loginToken("vivek");
+        LocalDate day = LocalDate.of(2025, 12, 14);
+        String unit = jdbc.queryForObject("""
+                SELECT u.id::text FROM units u JOIN sites s ON s.org_id = u.org_id
+                WHERE s.id = ?::uuid ORDER BY u.code LIMIT 1""", String.class, SITE_A);
+        UUID id = UUID.randomUUID();
+        saveAdhoc(supervisor, id, day, "Site clearance", unit)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.boqItemId").doesNotExist())
+                .andExpect(jsonPath("$.description").value("Site clearance"))
+                .andExpect(jsonPath("$.unitId").value(unit))
+                .andExpect(jsonPath("$.unitCode").isNotEmpty());
+        // The offline replay is the same log.
+        saveAdhoc(supervisor, id, day, "Site clearance", unit).andExpect(status().isOk());
+        assertThat(day(supervisor, day).get("logs")).hasSize(1);
+
+        saveAdhoc(supervisor, UUID.randomUUID(), day, "site clearance", unit)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value(endsWith("worklog.item-already-logged")));
+        saveAdhoc(supervisor, UUID.randomUUID(), day, "Drain cleaned", unit).andExpect(status().isOk());
+        saveAdhoc(supervisor, UUID.randomUUID(), day, "  ", null)
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type").value(endsWith("worklog.item-or-adhoc")));
+
+        mockMvc.perform(get("/api/v1/dprs/prefill").param("siteId", SITE_A).param("date", day.toString())
+                        .header("Authorization", "Bearer " + supervisor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.suggestedWorkItems").isEmpty());
+        mockMvc.perform(get("/api/v1/work-logs/items").param("siteId", SITE_A)
+                        .header("Authorization", "Bearer " + supervisor))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/v1/work-logs/" + id).header("Authorization", "Bearer " + supervisor))
+                .andExpect(status().is2xxSuccessful());
+        assertThat(day(supervisor, day).get("logs")).hasSize(1);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private ResultActions saveAdhoc(String token, UUID id, LocalDate day, String work, String unit)
+            throws Exception {
+        return mockMvc.perform(put("/api/v1/work-logs/" + id)
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"siteId":"%s","date":"%s","adhocDescription":"%s","adhocUnitId":%s,
+                         "reportedQuantity":40,"labour":[],"trades":[]}"""
+                        .formatted(SITE_A, day, work, unit == null ? "null" : "\"" + unit + "\"")));
+    }
 
     private ResultActions save(String token, UUID id, LocalDate day, String item, String quantity,
                                String men, String location) throws Exception {

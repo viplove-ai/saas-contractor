@@ -25,12 +25,17 @@ public final class WorkLogDtos {
      * and correcting are one call, so a phone that lost signal and sends it twice leaves one
      * log: the men and trades are replaced to match, never appended to.
      *
+     * @param boqItemId        the contract item, or null for ad hoc work
+     * @param adhocDescription what the ad hoc work was; given exactly when there is no item
+     * @param adhocUnitId      the unit an ad hoc quantity counts in
      * @param version null when creating; the version read when correcting (a stale one is 409)
      */
     public record SaveWorkLogRequest(
             @NotNull UUID siteId,
             @NotNull LocalDate date,
-            @NotNull UUID boqItemId,
+            UUID boqItemId,
+            @Size(max = 500) String adhocDescription,
+            UUID adhocUnitId,
             @DecimalMin("0") BigDecimal reportedQuantity,
             @Size(max = 150) String workLocation,
             @Size(max = 2000) String remarks,
@@ -58,6 +63,7 @@ public final class WorkLogDtos {
     public record TradeLine(UUID skillCategoryId, String skillCategoryName, int headCount) {
     }
 
+    /** On ad hoc work {@code boqItemId} and {@code itemNumber} are null. */
     public record WorkLogResponse(
             UUID id,
             UUID siteId,

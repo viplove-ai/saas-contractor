@@ -16,6 +16,9 @@ public interface WorkLogRepository extends JpaRepository<WorkLog, UUID> {
     Optional<WorkLog> findBySiteIdAndLogDateAndBoqItemId(UUID siteId, LocalDate logDate,
                                                          UUID boqItemId);
 
+    /** The ad hoc logs of a day: the ones with no contract item behind them. */
+    List<WorkLog> findBySiteIdAndLogDateAndBoqItemIdIsNull(UUID siteId, LocalDate logDate);
+
     /** For the item picker's "recently worked here". */
     List<WorkLog> findBySiteIdAndLogDateBetween(UUID siteId, LocalDate from, LocalDate to);
 

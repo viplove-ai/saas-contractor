@@ -201,6 +201,10 @@ public class DailyProgressReport extends BaseEntity {
     @Column(name = "working_hours_lost", nullable = false, precision = 4, scale = 1)
     private BigDecimal workingHoursLost = BigDecimal.ZERO;
 
+    /** Whether the site said nothing was delivered. Null when nobody answered (V67). */
+    @Column(name = "no_material_received")
+    private Boolean noMaterialReceived;
+
     // ---------------------------------------------------------------- frozen snapshot
 
     @Column(name = "labour_present_count")
@@ -361,6 +365,24 @@ public class DailyProgressReport extends BaseEntity {
         this.weather = weather;
         this.temperatureC = temperatureC;
         this.workingHoursLost = workingHoursLost == null ? BigDecimal.ZERO : workingHoursLost;
+    }
+
+    /** Null leaves the answer as it was: an older client does not know the question. */
+    public void recordMaterialAnswer(Boolean noMaterialReceived) {
+        if (noMaterialReceived != null) {
+            this.noMaterialReceived = noMaterialReceived;
+        }
+    }
+
+    /** The store holds a delivery for the day, so "nothing came" is no longer true. */
+    public void materialArrived() {
+        if (Boolean.TRUE.equals(noMaterialReceived)) {
+            this.noMaterialReceived = false;
+        }
+    }
+
+    public Boolean getNoMaterialReceived() {
+        return noMaterialReceived;
     }
 
     public void recordNarrative(String workSummary, String delays, String safetyObservations,

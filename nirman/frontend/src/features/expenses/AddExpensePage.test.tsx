@@ -287,20 +287,32 @@ describe('AddExpensePage', () => {
     );
   });
 
-  /**
-   * The bill states the amount and the rate separately, so the screen does too — and shows
-   * the total it derives rather than asking anybody to type it.
-   */
-  it('derives the total from the amount and the tax rate', async () => {
-    const user = userEvent.setup({ delay: null });
+  /** One figure, as it is on the bill. The site is not asked to take the tax apart. */
+  it('asks for one amount and no GST', async () => {
     renderPage();
     await screen.findByRole('combobox', { name: 'Site' });
 
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '10000');
-    await user.clear(screen.getByRole('spinbutton', { name: 'GST %' }));
-    await user.type(screen.getByRole('spinbutton', { name: 'GST %' }), '18');
+    expect(screen.getByRole('spinbutton', { name: 'Amount' })).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'GST %' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Total with tax/)).not.toBeInTheDocument();
+  });
 
-    expect(await screen.findByText(/Total with tax: ₹11,800/)).toBeInTheDocument();
+  it('offers the office’s heads only: no "Other" and none that was retired', async () => {
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === '/expense-categories'
+        ? Promise.resolve({
+            data: [...CATEGORIES, { ...CATEGORIES.at(-1)!, id: 'cat-old', name: 'Bike wash', active: false, provisional: true }],
+          })
+        : answer(url, ...rest),
+    );
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await user.click(await screen.findByRole('combobox', { name: 'What kind' }));
+    const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
+    expect(names).toContain('Site Expenses');
+    expect(names).not.toContain('Bike wash');
+    expect(names.join()).not.toMatch(/Other/);
   });
 
   /**
@@ -322,7 +334,7 @@ describe('AddExpensePage', () => {
       screen.getByRole('textbox', { name: 'What was it for' }),
       'Electricity connection',
     );
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '18000');
+    await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '18000');
 
     // Off by default: almost no bill has one, and a box on every ₹200 of cartage is a box
     // that gets a zero typed into it out of habit.
@@ -351,7 +363,7 @@ describe('AddExpensePage', () => {
     await user.click(screen.getByRole('combobox', { name: 'What kind' }));
     await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
     await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Connection');
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '4500');
+    await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '4500');
     await user.click(screen.getByRole('checkbox', { name: 'Part of this comes back to us' }));
     await user.type(screen.getByRole('spinbutton', { name: 'Refundable amount' }), '12000');
 
@@ -367,7 +379,7 @@ describe('AddExpensePage', () => {
     await user.click(screen.getByRole('combobox', { name: 'What kind' }));
     await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
     await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '4000');
+    await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '4000');
     await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
@@ -409,7 +421,7 @@ describe('AddExpensePage', () => {
     await user.click(screen.getByRole('combobox', { name: 'What kind' }));
     await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
     await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '8000');
+    await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '8000');
     await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
     expect(await screen.findByText(/EXP-2025-0007/)).toBeInTheDocument();
@@ -499,7 +511,7 @@ describe('AddExpensePage', () => {
     await user.click(screen.getByRole('combobox', { name: 'What kind' }));
     await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
     await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-    await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '4000');
+    await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '4000');
     await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
     expect(await screen.findByText(/Saved EXP-2025-0001 as a draft/)).toBeInTheDocument();
@@ -607,7 +619,7 @@ describe('AddExpensePage', () => {
       screen.getByRole('textbox', { name: 'What was wrong with it' }),
       'typed 45,000 for 4,500',
     );
-    const amount = screen.getByRole('spinbutton', { name: 'Amount before tax' });
+    const amount = screen.getByRole('spinbutton', { name: 'Amount' });
     await user.clear(amount);
     await user.type(amount, '4500');
     await user.click(screen.getByRole('button', { name: 'Re-open and send for approval again' }));
@@ -644,7 +656,7 @@ describe('AddExpensePage', () => {
       await user.click(screen.getByRole('combobox', { name: 'What kind' }));
       await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
       await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-      await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '3400');
+      await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '3400');
       await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
       expect(await screen.findByText(/saved on this phone/)).toBeInTheDocument();
@@ -715,7 +727,7 @@ describe('AddExpensePage', () => {
       await user.click(screen.getByRole('combobox', { name: 'What kind' }));
       await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
       await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-      await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '400');
+      await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '400');
       await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -736,7 +748,7 @@ describe('AddExpensePage', () => {
         await user.click(screen.getByRole('combobox', { name: 'What kind' }));
         await user.click(await screen.findByRole('option', { name: 'Site Expenses' }));
         await user.type(screen.getByRole('textbox', { name: 'What was it for' }), 'Cartage');
-        await user.type(screen.getByRole('spinbutton', { name: 'Amount before tax' }), '400');
+        await user.type(screen.getByRole('spinbutton', { name: 'Amount' }), '400');
         await user.click(screen.getByRole('button', { name: 'Save as draft' }));
 
         expect(await screen.findByText(/saved\s+on this phone/)).toBeInTheDocument();

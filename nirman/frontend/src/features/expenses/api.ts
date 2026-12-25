@@ -62,48 +62,20 @@ export function useSites() {
  * <p>Leaf by structure rather than by "has a parent". The screen used to ask for a parent id
  * and an organisation whose taxonomy is one flat level got a picker with nothing in it —
  * every head it had was thrown away for not being underneath another one.</p>
+ *
+ * <p>{@code retired} adds the heads no longer offered for a new bill (V67), for the register:
+ * bills are still filed under them and have to be findable by them.</p>
  */
-export function useExpenseCategories() {
+export function useExpenseCategories({ retired = false }: { retired?: boolean } = {}) {
   return useQuery({
     queryKey: expenseKeys.categories,
-    queryFn: async () => {
-      const active = (await apiClient.get<ExpenseCategory[]>('/expense-categories')).data.filter(
-        (category) => category.active,
-      );
-      const parents = new Set(active.map((category) => category.parentId).filter(Boolean));
-      return active.filter((category) => !parents.has(category.id));
+    queryFn: async () => (await apiClient.get<ExpenseCategory[]>('/expense-categories')).data,
+    select: (all) => {
+      const offered = retired ? all : all.filter((category) => category.active);
+      const parents = new Set(offered.map((category) => category.parentId).filter(Boolean));
+      return offered.filter((category) => !parents.has(category.id));
     },
     staleTime: REFERENCE_STALE_TIME,
-  });
-}
-
-/**
- * A head named at the site, for spending the taxonomy has never heard of.
- *
- * <p>The row it creates is a phrase off a bill with neither cost flag set, marked
- * provisional so the office can find it. A name the organisation already holds comes back as
- * the head it already holds, so "site cleaning" typed twice does not become two lines of the
- * same report.</p>
- */
-export function useNameExpenseCategory() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { name: string }) =>
-      (await apiClient.post<ExpenseCategory>('/expense-categories/field', input)).data,
-    onSuccess: (created) => {
-      /*
-        Into the list before the refetch lands, not after. The screen selects the head it
-        just opened, and a picker holding a value none of its options carry is a picker that
-        has quietly emptied itself — for however long the round trip takes, which on a site
-        handset is not a moment.
-      */
-      queryClient.setQueryData<ExpenseCategory[]>(expenseKeys.categories, (current) =>
-        current && !current.some((category) => category.id === created.id)
-          ? [...current, created]
-          : current,
-      );
-      void queryClient.invalidateQueries({ queryKey: expenseKeys.categories });
-    },
   });
 }
 

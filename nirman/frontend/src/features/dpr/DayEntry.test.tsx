@@ -67,11 +67,11 @@ describe('OutsourcedLabourCard', () => {
     put.mockImplementation(() => Promise.resolve({ data: counts() }));
   });
 
-  it('asks for the trade, the men and their hours — and no longer for a contractor', async () => {
+  it('asks for the type of worker, the men and their hours — and no longer for a contractor', async () => {
     renderCard();
 
     await waitFor(() => expect(screen.getByText('External labour')).toBeInTheDocument());
-    expect(await screen.findByLabelText('Trade')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Type of worker')).toBeInTheDocument();
     expect(screen.getByLabelText('Men')).toBeInTheDocument();
     expect(screen.getByLabelText('Hours each')).toBeInTheDocument();
     // Naming a supplier means nothing until they are onboarded, and a picker over an empty

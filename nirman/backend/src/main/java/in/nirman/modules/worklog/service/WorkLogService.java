@@ -44,6 +44,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Work recorded by item: which contract item a site worked on today, how much it reports
@@ -66,6 +67,10 @@ import java.util.stream.Collectors;
  *
  * <p><b>One log per item per day.</b> Two phones each adding a day's concrete to the same item
  * would double it on the report; the second is refused and told to open the first.</p>
+ *
+ * <p><b>Ad hoc work is described, not claimed.</b> Work no contract item covers is logged in the
+ * site's own words (V67). It takes men and a quantity like any other, and has no line for a
+ * signature to claim against.</p>
  *
  * <p>No new permission: writing what the day was is {@code dpr:draft}.</p>
  */
@@ -166,6 +171,9 @@ public class WorkLogService {
         Map<UUID, LocalDate> lastWorked = new HashMap<>();
         for (WorkLog log : logs.findBySiteIdAndLogDateBetween(siteId,
                 today.minusDays(RECENT_DAYS), today)) {
+            if (log.getBoqItemId() == null) {
+                continue;   // ad hoc work is not on the list of items
+            }
             lastWorked.merge(log.getBoqItemId(), log.getLogDate(),
                     (a, b) -> a.isAfter(b) ? a : b);
         }
@@ -201,9 +209,11 @@ public class WorkLogService {
         assertDayOpen(siteId, date);
 
         SiteLookup.SiteInfo site = sites.require(siteId);
-        BoqLookup.BoqItemInfo item = boqItems.requireChargeable(request.boqItemId());
-        if (!item.projectId().equals(site.projectId())
-                || (item.siteId() != null && !item.siteId().equals(siteId))) {
+        String adhoc = adhocDescription(request);
+        BoqLookup.BoqItemInfo item = adhoc == null
+                ? boqItems.requireChargeable(request.boqItemId()) : null;
+        if (item != null && (!item.projectId().equals(site.projectId())
+                || (item.siteId() != null && !item.siteId().equals(siteId)))) {
             throw new BusinessException("worklog.item-not-at-site",
                     "Item " + item.itemNumber() + " is not part of the work at " + site.name() + ".");
         }
@@ -211,18 +221,17 @@ public class WorkLogService {
         WorkLog log = logs.findById(id).orElse(null);
         boolean creating = log == null;
         if (creating) {
-            logs.findBySiteIdAndLogDateAndBoqItemId(siteId, date, item.id()).ifPresent(other -> {
-                throw BusinessException.conflict("worklog.item-already-logged",
-                        "Item " + item.itemNumber() + " is already recorded for this day. "
-                                + "Open it and correct it rather than recording it twice.");
-            });
-            log = new WorkLog(id, site.orgId(), site.projectId(), siteId, date, item.id());
+            assertNotAlreadyLogged(siteId, date, item, adhoc);
+            log = item == null
+                    ? WorkLog.adhoc(id, site.orgId(), site.projectId(), siteId, date, adhoc)
+                    : new WorkLog(id, site.orgId(), site.projectId(), siteId, date, item.id());
         } else {
             if (!log.getOrgId().equals(currentUser.currentOrgId())) {
                 throw BusinessException.notFound("Work log", id);
             }
             if (!log.getSiteId().equals(siteId) || !log.getLogDate().equals(date)
-                    || !log.getBoqItemId().equals(item.id())) {
+                    || !Objects.equals(log.getBoqItemId(), item == null ? null : item.id())
+                    || !Objects.equals(log.getAdhocDescription(), adhoc)) {
                 throw new BusinessException("worklog.identity-fixed",
                         "A recorded item cannot be moved to another item, site or day. "
                                 + "Delete it and record the right one.");
@@ -239,6 +248,10 @@ public class WorkLogService {
         assertSharesFitTheRoll(siteId, date, id, shares);
         assertKnownTrades(trades);
 
+        if (item == null) {
+            assertKnownUnit(request.adhocUnitId());
+            log.setAdhocUnitId(request.adhocUnitId());
+        }
         log.describe(request.reportedQuantity(), blankToNull(request.workLocation()),
                 blankToNull(request.remarks()));
         logs.saveAndFlush(log);
@@ -255,7 +268,7 @@ public class WorkLogService {
                 .toList());
 
         audit.record("WORK_LOG", id, creating ? "CREATED" : "UPDATED", null,
-                auditValues(item, request, shares, trades), null);
+                auditValues(item == null ? adhoc : item.itemNumber(), request, shares, trades), null);
         return toResponses(List.of(log), labour.paidMarks(siteId, date)).get(0);
     }
 
@@ -272,12 +285,48 @@ public class WorkLogService {
         tradeLines.deleteByWorkLogId(id);
         logs.delete(log);
         audit.record("WORK_LOG", id, "DELETED",
-                Map.of("boqItemId", log.getBoqItemId().toString(),
+                Map.of(log.getBoqItemId() == null ? "adhocWork" : "boqItemId",
+                        log.getBoqItemId() == null
+                                ? log.getAdhocDescription() : log.getBoqItemId().toString(),
                         "date", log.getLogDate().toString()),
                 null, null);
     }
 
     // ------------------------------------------------------------------ rules
+
+    /** The ad hoc work's own words, or null when the log is against a contract item. */
+    private static String adhocDescription(SaveWorkLogRequest request) {
+        String adhoc = blankToNull(request.adhocDescription());
+        if ((request.boqItemId() == null) == (adhoc == null)) {
+            throw new BusinessException("worklog.item-or-adhoc",
+                    "Choose an item from the list, or describe the ad hoc work. One of the two.");
+        }
+        if (adhoc == null && request.adhocUnitId() != null) {
+            throw new BusinessException("worklog.item-or-adhoc",
+                    "A contract item is measured in its own unit.");
+        }
+        return adhoc;
+    }
+
+    private void assertNotAlreadyLogged(UUID siteId, LocalDate date, BoqLookup.BoqItemInfo item,
+                                        String adhoc) {
+        boolean taken = item == null
+                ? logs.findBySiteIdAndLogDateAndBoqItemIdIsNull(siteId, date).stream()
+                        .anyMatch(other -> adhoc.equalsIgnoreCase(other.getAdhocDescription()))
+                : logs.findBySiteIdAndLogDateAndBoqItemId(siteId, date, item.id()).isPresent();
+        if (taken) {
+            throw BusinessException.conflict("worklog.item-already-logged",
+                    (item == null ? "\"" + adhoc + "\"" : "Item " + item.itemNumber())
+                            + " is already recorded for this day. "
+                            + "Open it and correct it rather than recording it twice.");
+        }
+    }
+
+    private void assertKnownUnit(UUID unitId) {
+        if (unitId != null && !units.codesByIds(Set.of(unitId)).containsKey(unitId)) {
+            throw new BusinessException("worklog.unit-unknown", "That unit does not exist.");
+        }
+    }
 
     private void assertDayOpen(UUID siteId, LocalDate date) {
         if (reports.signedOn(siteId, date)) {
@@ -342,12 +391,12 @@ public class WorkLogService {
         for (TradeCount trade : trades) {
             if (!seen.add(trade.skillCategoryId())) {
                 throw new BusinessException("worklog.trade-twice",
-                        "The same trade is listed twice on this item. Add the men together.");
+                        "The same type of worker is listed twice on this item. Put all the men in one line.");
             }
             skillCategories.findById(trade.skillCategoryId())
                     .filter(category -> category.getOrgId().equals(orgId))
                     .orElseThrow(() -> new BusinessException("worklog.trade-unknown",
-                            "That trade does not exist."));
+                            "That type of worker does not exist."));
         }
     }
 
@@ -363,10 +412,13 @@ public class WorkLogService {
                 .collect(Collectors.groupingBy(WorkLogLabour::getWorkLogId));
         Map<UUID, List<WorkLogTradeCount>> tradesByLog = tradeLines.findByWorkLogIdIn(ids).stream()
                 .collect(Collectors.groupingBy(WorkLogTradeCount::getWorkLogId));
-        Map<UUID, BoqLookup.BoqItemInfo> items = boqItems.byIds(
-                day.stream().map(WorkLog::getBoqItemId).collect(Collectors.toSet()));
-        Map<UUID, String> unitCodes = units.codesByIds(items.values().stream()
-                .map(BoqLookup.BoqItemInfo::unitId).filter(Objects::nonNull)
+        Set<UUID> itemIds = day.stream().map(WorkLog::getBoqItemId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, BoqLookup.BoqItemInfo> items = itemIds.isEmpty() ? Map.of() : boqItems.byIds(itemIds);
+        Map<UUID, String> unitCodes = units.codesByIds(Stream.concat(
+                        items.values().stream().map(BoqLookup.BoqItemInfo::unitId),
+                        day.stream().map(WorkLog::getAdhocUnitId))
+                .filter(Objects::nonNull)
                 .collect(Collectors.toSet()));
         Map<UUID, LabourLookup.WorkerMark> byWorker = marks.stream()
                 .collect(Collectors.toMap(LabourLookup.WorkerMark::workerId, mark -> mark,
@@ -379,7 +431,9 @@ public class WorkLogService {
 
         List<WorkLogResponse> responses = new ArrayList<>();
         for (WorkLog log : day) {
-            BoqLookup.BoqItemInfo item = items.get(log.getBoqItemId());
+            BoqLookup.BoqItemInfo item = log.getBoqItemId() == null
+                    ? null : items.get(log.getBoqItemId());
+            UUID unitId = item == null ? log.getAdhocUnitId() : item.unitId();
             List<LabourLine> men = menByLog.getOrDefault(log.getId(), List.of()).stream()
                     .map(line -> {
                         LabourLookup.WorkerMark mark = byWorker.get(line.getWorkerId());
@@ -397,9 +451,9 @@ public class WorkLogService {
             responses.add(new WorkLogResponse(log.getId(), log.getSiteId(), log.getLogDate(),
                     log.getBoqItemId(),
                     item == null ? null : item.itemNumber(),
-                    item == null ? null : item.description(),
-                    item == null ? null : item.unitId(),
-                    item == null ? null : unitCodes.get(item.unitId()),
+                    item == null ? log.getAdhocDescription() : item.description(),
+                    unitId,
+                    unitId == null ? null : unitCodes.get(unitId),
                     log.getReportedQuantity(), log.getWorkLocation(), log.getRemarks(),
                     men, trades, menOnItem, log.getVersion()));
         }
@@ -448,13 +502,13 @@ public class WorkLogService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private static Map<String, Object> auditValues(BoqLookup.BoqItemInfo item,
+    private static Map<String, Object> auditValues(String work,
                                                    SaveWorkLogRequest request,
                                                    List<LabourShare> shares,
                                                    List<TradeCount> trades) {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("date", request.date().toString());
-        values.put("item", item.itemNumber());
+        values.put("item", work);
         values.put("reportedQuantity", request.reportedQuantity() == null
                 ? "none" : request.reportedQuantity().toPlainString());
         values.put("men", shares.size());

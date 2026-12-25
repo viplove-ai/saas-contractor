@@ -33,6 +33,17 @@ export function usePickItems(siteId: string | undefined) {
   });
 }
 
+/** What an ad hoc quantity can be counted in. A contract item brings its own unit. */
+export function useUnits(enabled: boolean) {
+  return useQuery({
+    queryKey: ['units'],
+    queryFn: async () =>
+      (await apiClient.get<{ id: string; code: string; name: string }[]>('/units')).data,
+    enabled,
+    staleTime: REFERENCE_STALE_TIME,
+  });
+}
+
 export function useSkillCategories(enabled: boolean) {
   return useQuery({
     queryKey: workLogKeys.skills,

@@ -261,7 +261,7 @@ export function SiteFormDialog({ open, site, onClose }: Props) {
             )}
           />
           <FormHelperText sx={{ mt: -1.5 }}>
-            The supervisor records head counts per trade for the day as well as any muster
+            The supervisor records how many of each type of worker came that day, as well as any muster
             roll. No wages are computed from a count — the contractor bills for the work.
           </FormHelperText>
 

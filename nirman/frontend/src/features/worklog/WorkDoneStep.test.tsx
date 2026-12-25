@@ -8,6 +8,7 @@ const saved: WorkLogPayload[] = [];
 
 vi.mock('./api', () => ({
   useSkillCategories: () => ({ data: [] }),
+  useUnits: () => ({ data: [{ id: '60000000-0000-0000-0000-000000000001', code: 'SQM', name: 'Square metre' }] }),
   useDeleteWorkLog: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false }),
   useSaveWorkLog: () => ({
     mutateAsync: (payload: WorkLogPayload) => {
@@ -82,7 +83,7 @@ beforeEach(() => {
 describe('WorkDoneStep', () => {
   it('lists the items worked here lately first, and searches any word', () => {
     renderStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose item from list' }));
 
     const groups = screen.getAllByText(/WORKED HERE LATELY|EVERYTHING ELSE/);
     expect(groups[0]).toHaveTextContent('WORKED HERE LATELY');
@@ -93,7 +94,7 @@ describe('WorkDoneStep', () => {
 
   it('saves an item with its quantity and each man with what is left of his day', async () => {
     renderStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose item from list' }));
     fireEvent.click(screen.getByText('PCC 1:4:8 in foundation'));
     fireEvent.change(screen.getByLabelText(/Quantity today/), { target: { value: '6.5' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Ramesh' }));
@@ -121,22 +122,46 @@ describe('WorkDoneStep', () => {
 
   it('keeps a blank quantity blank rather than zero', async () => {
     renderStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose item from list' }));
     fireEvent.click(screen.getByText('Earthwork in excavation'));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await screen.findByText('2.1 recorded.');
     expect(saved[0]!.reportedQuantity).toBeNull();
   });
 
+  it('records ad hoc work in its own words, with no item behind it', async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole('button', { name: 'Ad hoc work' }));
+    expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('What was the work'), { target: { value: ' Site clearance ' } });
+    fireEvent.change(screen.getByLabelText(/Quantity today/), { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(await screen.findByText('Site clearance recorded.')).toBeInTheDocument();
+    expect(saved[0]).toMatchObject({
+      boqItemId: null,
+      adhocDescription: 'Site clearance',
+      adhocUnitId: null,
+      reportedQuantity: 40,
+    });
+  });
+
+  it('offers ad hoc work from the item list too', () => {
+    renderStep();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose item from list' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not in the list: ad hoc work' }));
+    expect(screen.getByLabelText('What was the work')).toBeInTheDocument();
+  });
+
   it('offers nothing to add once the day is signed', () => {
     day = { ...day, signed: true };
     renderStep();
-    expect(screen.queryByRole('button', { name: /Add the first item/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Choose item from list/ })).not.toBeInTheDocument();
     expect(screen.getByText(/signed, so its work is claimed/)).toBeInTheDocument();
   });
   it('has no Save item button, only Done and Discard', () => {
     renderStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Add the first item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose item from list' }));
     fireEvent.click(screen.getByText('PCC 1:4:8 in foundation'));
     expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();

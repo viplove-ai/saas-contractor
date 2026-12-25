@@ -21,5 +21,6 @@ public interface WorkLogLookup {
                       int menOnItem) {
     }
 
+    /** Contract items only: ad hoc work has no line to suggest against. */
     List<LoggedItem> day(UUID siteId, LocalDate date);
 }

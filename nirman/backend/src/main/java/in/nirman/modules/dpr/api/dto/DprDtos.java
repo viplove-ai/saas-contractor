@@ -213,6 +213,8 @@ public final class DprDtos {
             Weather weather,
             BigDecimal temperatureC,
             @DecimalMin("0") BigDecimal workingHoursLost,
+            /** True: nothing was delivered. False: something was. Null: leave it as it is. */
+            Boolean noMaterialReceived,
             @Size(max = 5000) String workSummary,
             @Size(max = 5000) String delays,
             @Size(max = 5000) String safetyObservations,
@@ -231,6 +233,8 @@ public final class DprDtos {
             Weather weather,
             BigDecimal temperatureC,
             @DecimalMin("0") BigDecimal workingHoursLost,
+            /** True: nothing was delivered. False: something was. Null: leave it as it is. */
+            Boolean noMaterialReceived,
             @Size(max = 5000) String workSummary,
             @Size(max = 5000) String delays,
             @Size(max = 5000) String safetyObservations,
@@ -308,6 +312,8 @@ public final class DprDtos {
             String workLocation,
             BigDecimal quantity,
             UUID unitId,
+            /** The unit the row itself names; null on a contract row, which counts in its item's. */
+            String unitCode,
             String remarks,
             int sortOrder,
             /** Whether this row claims measured work against the contract. */
@@ -413,6 +419,8 @@ public final class DprDtos {
             Weather weather,
             BigDecimal temperatureC,
             BigDecimal workingHoursLost,
+            /** What the site said about deliveries; null when nobody answered (V67). */
+            Boolean noMaterialReceived,
             Integer labourPresentCount,
             /** Contractor's men counted at the gate. Beside the present count, never in it. */
             int outsourcedHeadCount,

@@ -83,6 +83,13 @@ public interface InventoryLookup {
     record DailyConsumption(LocalDate date, BigDecimal consumedValue) {
     }
 
+    /**
+     * Whether any delivery is booked at the site for the day, verified or not. {@link #day}
+     * reads the ledger, which a delivery reaches only when the office verifies it; whether a
+     * lorry came is known at the gate.
+     */
+    boolean deliveryBooked(UUID siteId, LocalDate date);
+
     /** No permission check: the caller has already passed the one that got it here. */
     MaterialDay day(UUID siteId, LocalDate date);
 

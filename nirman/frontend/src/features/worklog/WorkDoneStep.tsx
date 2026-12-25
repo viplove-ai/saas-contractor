@@ -49,7 +49,7 @@ export interface Measuring {
   onOtherRemove: (key: string) => void;
 }
 
-type Mode = { kind: 'list' } | { kind: 'pick' } | { kind: 'edit'; item: PickItem; log: WorkLog | undefined };
+type Mode = { kind: 'list' } | { kind: 'pick' } | { kind: 'edit'; item: PickItem | undefined; log: WorkLog | undefined };
 
 /**
  * The first step of the daily report: what was worked on, item by item (docs/11).
@@ -106,6 +106,12 @@ export function WorkDoneStep({
     if (item) setMode({ kind: 'edit', item, log });
   }
 
+  /** Ad hoc work: a new one, or the recorded one to correct. */
+  function openAdhoc(log?: WorkLog) {
+    setMessage(undefined);
+    setMode({ kind: 'edit', item: undefined, log });
+  }
+
   if (mode.kind === 'pick') {
     return (
       <Stack spacing={1.5}>
@@ -115,6 +121,14 @@ export function WorkDoneStep({
           </Typography>
           <Button onClick={() => setMode({ kind: 'list' })}>Back to the list</Button>
         </Stack>
+        <Button
+          variant="outlined"
+          startIcon={<AddIcon />}
+          onClick={() => openAdhoc()}
+          sx={{ alignSelf: 'flex-start', minHeight: 48 }}
+        >
+          Not in the list: ad hoc work
+        </Button>
         <ItemPicker
           items={items}
           loading={itemsLoading}
@@ -130,7 +144,7 @@ export function WorkDoneStep({
     return (
       <WorkItemEditor
         // A fresh editor per item, so one item's half-typed figures never carry into the next.
-        key={mode.log?.id ?? mode.item.boqItemId}
+        key={mode.log?.id ?? mode.item?.boqItemId ?? 'adhoc'}
         siteId={siteId}
         siteLabel={siteLabel}
         date={date}
@@ -182,7 +196,7 @@ export function WorkDoneStep({
           key={log.id}
           seed={index}
           log={log}
-          onOpen={() => open(log.boqItemId)}
+          onOpen={() => (log.boqItemId ? open(log.boqItemId) : openAdhoc(log))}
           measured={measuring ? measuring.valueFor(log) : undefined}
           onMeasured={measuring && !day.signed ? (value) => measuring.onChange(log, value) : undefined}
         />
@@ -249,18 +263,28 @@ export function WorkDoneStep({
       )}
 
       {!closed && (
-        <Button
-          variant="contained"
-          color="secondary"
-          startIcon={<AddIcon />}
-          onClick={() => {
-            setMessage(undefined);
-            setMode({ kind: 'pick' });
-          }}
-          sx={{ alignSelf: 'flex-start', minHeight: 48 }}
-        >
-          {logs.length === 0 ? 'Add the first item' : 'Add another item'}
-        </Button>
+        <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap>
+          <Button
+            variant="contained"
+            color="secondary"
+            startIcon={<AddIcon />}
+            onClick={() => {
+              setMessage(undefined);
+              setMode({ kind: 'pick' });
+            }}
+            sx={{ minHeight: 48 }}
+          >
+            {logs.length === 0 ? 'Choose item from list' : 'Choose another item'}
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<AddIcon />}
+            onClick={() => openAdhoc()}
+            sx={{ minHeight: 48 }}
+          >
+            Ad hoc work
+          </Button>
+        </Stack>
       )}
     </Stack>
   );
@@ -286,7 +310,7 @@ function LoggedItemCard({
   return (
     <Paper variant="outlined" sx={{ ...inkEdge(seed % 4), p: 2 }}>
       <Stack direction="row" spacing={1.5} alignItems="baseline">
-        <Typography sx={{ ...figure, fontWeight: 600, minWidth: 52 }}>{log.itemNumber}</Typography>
+        <Typography sx={{ ...figure, fontWeight: 600, minWidth: 52 }}>{log.itemNumber ?? 'Ad hoc'}</Typography>
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography noWrap>{log.description}</Typography>
           <Typography variant="body2" color="text.secondary">

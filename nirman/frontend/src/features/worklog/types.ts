@@ -1,12 +1,16 @@
 import { z } from 'zod';
 
-/** One contract item worked at one site on one day, as `GET /work-logs` returns it. */
+/**
+ * One contract item worked at one site on one day, as `GET /work-logs` returns it — or ad hoc
+ * work, which has no item: `boqItemId` and `itemNumber` are null and `description` is the
+ * site's own words.
+ */
 export interface WorkLog {
   id: string;
   siteId: string;
   date: string;
-  boqItemId: string;
-  itemNumber: string;
+  boqItemId: string | null;
+  itemNumber: string | null;
   description: string;
   unitId: string | null;
   unitCode: string | null;
@@ -65,7 +69,10 @@ export const workLogPayloadSchema = z.object({
   id: z.string().uuid(),
   siteId: z.string().uuid(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  boqItemId: z.string().uuid(),
+  boqItemId: z.string().uuid().nullable(),
+  // Absent on a log queued before ad hoc work existed.
+  adhocDescription: z.string().max(500).nullish(),
+  adhocUnitId: z.string().uuid().nullish(),
   reportedQuantity: z.number().min(0).nullable(),
   workLocation: z.string().max(150).nullable(),
   remarks: z.string().max(2000).nullable(),

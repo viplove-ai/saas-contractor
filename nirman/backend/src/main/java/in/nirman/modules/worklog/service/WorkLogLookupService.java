@@ -33,7 +33,9 @@ public class WorkLogLookupService implements WorkLogLookup {
 
     @Override
     public List<LoggedItem> day(UUID siteId, LocalDate date) {
-        List<WorkLog> day = logs.findBySiteIdAndLogDateOrderByCreatedAt(siteId, date);
+        List<WorkLog> day = logs.findBySiteIdAndLogDateOrderByCreatedAt(siteId, date).stream()
+                .filter(log -> log.getBoqItemId() != null)
+                .toList();
         if (day.isEmpty()) {
             return List.of();
         }

@@ -319,6 +319,7 @@ export interface WorkItemResponse {
   workLocation?: string;
   quantity?: number;
   unitId?: string;
+  unitCode?: string;
   remarks?: string;
   sortOrder: number;
   /** Whether this row claims measured work against the contract. */
@@ -448,6 +449,8 @@ export interface Dpr {
   weather?: Weather;
   temperatureC?: number;
   workingHoursLost?: number;
+  /** What the site said about deliveries. Absent when nobody answered. */
+  noMaterialReceived?: boolean;
   labourPresentCount?: number;
   /** Contractor's men counted at the gate. Frozen beside the present count, never inside it. */
   outsourcedHeadCount?: number;
@@ -538,6 +541,8 @@ export interface DprConditions {
   weather?: Weather | undefined;
   temperatureC?: number | undefined;
   workingHoursLost?: number | undefined;
+  /** True: nothing was delivered. False: something was. Absent: nobody answered. */
+  noMaterialReceived?: boolean | undefined;
   /**
    * Plant that stood on the site, on the supervisor's side of the line because the line runs
    * where claiming does: a quantity is a claim against the contract and a mixer's running

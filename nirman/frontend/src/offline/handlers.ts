@@ -73,7 +73,9 @@ export interface WorkLogPayload {
   id: string;
   siteId: string;
   date: string;
-  boqItemId: string;
+  boqItemId: string | null;
+  adhocDescription?: string | null | undefined;
+  adhocUnitId?: string | null | undefined;
   reportedQuantity: number | null;
   workLocation: string | null;
   remarks: string | null;

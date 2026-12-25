@@ -24,7 +24,7 @@ import { figure, inkEdge, marginNote } from '../../app/sketch';
 import { tokens } from '../../app/theme';
 import { apiErrorDetail } from '../../shared/apiClient';
 import { formatQuantity } from '../../shared/formatters';
-import { useDeleteWorkLog, useSaveWorkLog, useSkillCategories } from './api';
+import { useDeleteWorkLog, useSaveWorkLog, useSkillCategories, useUnits } from './api';
 import { defaultShare, remainingFor, shareLabel, stepsWithin } from './shares';
 import type { PickItem, RollMan, WorkDay, WorkLog } from './types';
 
@@ -41,6 +41,9 @@ interface TradeDraft {
  * the engineer confirms or corrects it on the same list before he signs, and only his signature
  * claims. Nothing here marks attendance — the men offered are the ones already on the morning
  * roll, and this only divides their day between the items they worked on.</p>
+ *
+ * <p>Without an item it records ad hoc work: he says what it was and what it is counted in.
+ * The words are fixed once saved, as an item is — they are what the report knows it by.</p>
  */
 export function WorkItemEditor({
   siteId,
@@ -57,7 +60,8 @@ export function WorkItemEditor({
   siteLabel: string;
   date: string;
   day: WorkDay;
-  item: PickItem;
+  /** Absent for ad hoc work. */
+  item: PickItem | undefined;
   editing: WorkLog | undefined;
   readOnly: boolean;
   onDone: (message: string) => void;
@@ -79,7 +83,12 @@ export function WorkItemEditor({
     })),
   );
 
-  const save = useSaveWorkLog(`${item.itemNumber}, ${siteLabel}`);
+  const [description, setDescription] = useState(item ? '' : (editing?.description ?? ''));
+  const [unitId, setUnitId] = useState(item ? '' : (editing?.unitId ?? ''));
+  const units = useUnits(!item);
+  const name = item?.itemNumber ?? (description.trim() || 'Ad hoc work');
+
+  const save = useSaveWorkLog(`${name}, ${siteLabel}`);
   const remove = useDeleteWorkLog(siteId, date);
   const outsourced = day.usesOutsourcedLabour;
   const skills = useSkillCategories(outsourced);
@@ -94,7 +103,9 @@ export function WorkItemEditor({
       id: logId,
       siteId,
       date,
-      boqItemId: item.boqItemId,
+      boqItemId: item?.boqItemId ?? null,
+      adhocDescription: item ? null : description.trim(),
+      adhocUnitId: item ? null : unitId || null,
       reportedQuantity: quantity.trim() === '' ? null : Number(quantity),
       workLocation: location.trim() || null,
       remarks: editing?.remarks ?? null,
@@ -108,20 +119,43 @@ export function WorkItemEditor({
     });
     onDone(
       result.outcome === 'QUEUED'
-        ? `${item.itemNumber} is saved on this phone and will go when there is signal.`
-        : `${item.itemNumber} recorded.`,
+        ? `${name} is saved on this phone and will go when there is signal.`
+        : `${name} recorded.`,
     );
   }
 
   async function deleteLog() {
     if (!editing) return;
     await remove.mutateAsync(editing.id);
-    onDone(`${editing.itemNumber} removed from the day.`);
+    onDone(`${name} removed from the day.`);
   }
 
   return (
     <Stack spacing={2}>
-      <ChosenItem item={item} onChange={editing ? undefined : onCancel} />
+      {item ? (
+        <ChosenItem item={item} onChange={editing ? undefined : onCancel} />
+      ) : (
+        <Paper variant="outlined" sx={{ ...inkEdge(0, { emphasis: true }), p: 2.5 }}>
+          <Typography variant="overline" sx={{ color: tokens.annotation }}>
+            AD HOC WORK
+          </Typography>
+          <TextField
+            label="What was the work"
+            placeholder="Site clearance behind Block B"
+            value={description}
+            disabled={readOnly || editing !== undefined}
+            onChange={(event) => setDescription(event.target.value.slice(0, 500))}
+            helperText={
+              editing
+                ? 'To change the words, remove this and add it again'
+                : 'For work that is not in the item list. It is reported, not claimed.'
+            }
+            fullWidth
+            multiline
+            sx={{ mt: 1 }}
+          />
+        </Paper>
+      )}
 
       <Paper variant="outlined" sx={{ ...inkEdge(1), p: 2.5 }}>
         <Typography variant="overline" sx={{ color: tokens.annotation }}>
@@ -138,12 +172,29 @@ export function WorkItemEditor({
             helperText="Leave blank for shuttering, curing — work with nothing to measure yet"
             slotProps={{
               htmlInput: { min: 0, step: 'any', inputMode: 'decimal' },
-              input: item.unitCode
+              input: item?.unitCode
                 ? { endAdornment: <InputAdornment position="end">{item.unitCode}</InputAdornment> }
                 : {},
             }}
             sx={{ flex: 1 }}
           />
+          {!item && (
+            <TextField
+              select
+              label="Unit"
+              value={units.data?.some((unit) => unit.id === unitId) ? unitId : ''}
+              disabled={readOnly}
+              onChange={(event) => setUnitId(event.target.value)}
+              sx={{ flex: 1 }}
+            >
+              <MenuItem value="">No unit</MenuItem>
+              {(units.data ?? []).map((unit) => (
+                <MenuItem key={unit.id} value={unit.id}>
+                  {unit.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField
             label="Where"
             placeholder="Block B, first floor"
@@ -161,13 +212,15 @@ export function WorkItemEditor({
         <MenCard roll={day.roll} editing={editing} men={men} onChange={setMen} />
       )}
 
-      <Typography sx={marginNote}>
-        Cement, steel or anything else from the store for this item?{' '}
-        <Box component={Link} to={`/inventory/issue?item=${item.boqItemId}`} sx={{ color: 'inherit' }}>
-          Issue it against {item.itemNumber}
-        </Box>
-        .
-      </Typography>
+      {item && (
+        <Typography sx={marginNote}>
+          Cement, steel or anything else from the store for this item?{' '}
+          <Box component={Link} to={`/inventory/issue?item=${item.boqItemId}`} sx={{ color: 'inherit' }}>
+            Issue it against {item.itemNumber}
+          </Box>
+          .
+        </Typography>
+      )}
 
       {save.isError && <Alert severity="error">{apiErrorDetail(save.error)}</Alert>}
       {remove.isError && <Alert severity="error">{apiErrorDetail(remove.error)}</Alert>}
@@ -176,7 +229,7 @@ export function WorkItemEditor({
         <Button
           variant="contained"
           color="secondary"
-          disabled={readOnly || save.isPending || quantityInvalid || duplicateTrade}
+          disabled={readOnly || save.isPending || quantityInvalid || duplicateTrade || (!item && !description.trim())}
           onClick={() => void submit()}
           startIcon={<CheckIcon />}
           sx={{ minHeight: 48 }}
@@ -199,10 +252,12 @@ export function WorkItemEditor({
   );
 }
 
-export function pickItemFrom(log: WorkLog): PickItem {
+/** The item a log was made against, or nothing for ad hoc work. */
+export function pickItemFrom(log: WorkLog): PickItem | undefined {
+  if (!log.boqItemId) return undefined;
   return {
     boqItemId: log.boqItemId,
-    itemNumber: log.itemNumber,
+    itemNumber: log.itemNumber ?? '',
     description: log.description,
     category: null,
     unitId: log.unitId,
@@ -281,7 +336,7 @@ function ItemGroup({
 }: {
   label: string;
   items: PickItem[];
-  logged: Set<string>;
+  logged: Set<string | null>;
   onPick: (item: PickItem) => void;
 }) {
   return (
@@ -478,7 +533,7 @@ function TradesCard({
   return (
     <Paper variant="outlined" sx={{ ...inkEdge(2), p: 2.5 }}>
       <Typography variant="overline" sx={{ color: tokens.annotation }}>
-        WHO DID IT · MEN PER TRADE
+        WHO DID IT · HOW MANY OF EACH TYPE
       </Typography>
       <Stack spacing={1.25} sx={{ mt: 1 }}>
         {trades.map((line) => (
@@ -486,7 +541,7 @@ function TradesCard({
             <TextField
               select
               size="small"
-              label="Trade"
+              label="Type of worker"
               value={line.skillCategoryId}
               onChange={(event) => patch(line.key, { skillCategoryId: event.target.value })}
               sx={{ flex: 2 }}
@@ -506,18 +561,18 @@ function TradesCard({
               slotProps={{ htmlInput: { min: 1, step: 1, inputMode: 'numeric' } }}
               sx={{ flex: 1 }}
             />
-            <IconButton aria-label="Remove trade" onClick={() => onChange(trades.filter((other) => other.key !== line.key))}>
+            <IconButton aria-label="Remove type of worker" onClick={() => onChange(trades.filter((other) => other.key !== line.key))}>
               <DeleteOutlineIcon />
             </IconButton>
           </Stack>
         ))}
-        {duplicate && <Alert severity="warning">Each trade once — add the men together.</Alert>}
+        {duplicate && <Alert severity="warning">This type is already added. Put all the men in one line.</Alert>}
         <Button
           startIcon={<AddIcon />}
           onClick={() => onChange([...trades, { key: crypto.randomUUID(), skillCategoryId: '', headCount: '' }])}
           sx={{ alignSelf: 'flex-start' }}
         >
-          Add a trade
+          Add another type
         </Button>
       </Stack>
     </Paper>

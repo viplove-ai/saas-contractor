@@ -20,6 +20,7 @@ import in.nirman.modules.masterdata.domain.Vendor;
 import in.nirman.modules.masterdata.domain.SkillCategory;
 import in.nirman.modules.masterdata.repository.VendorRepository;
 import in.nirman.modules.masterdata.repository.SkillCategoryRepository;
+import in.nirman.modules.masterdata.service.UnitLookup;
 import in.nirman.modules.project.repository.BoqProgressEntryRepository;
 import in.nirman.modules.project.service.BoqLookup;
 import in.nirman.modules.project.service.SiteLookup;
@@ -55,6 +56,7 @@ public class DprResponses {
     private final VendorRepository suppliers;
     private final BoqLookup boqItems;
     private final SiteLookup sites;
+    private final UnitLookup units;
 
     public DprResponses(DprWorkItemRepository workItems, DprLabourRepository labourLines,
                         DprMachineryRepository machinery, DprPhotoRepository photos,
@@ -62,7 +64,7 @@ public class DprResponses {
                         AttachmentRepository attachments, UserRepository users,
                         SkillCategoryRepository skillCategories,
                         VendorRepository suppliers, BoqLookup boqItems,
-                        SiteLookup sites) {
+                        SiteLookup sites, UnitLookup units) {
         this.workItems = workItems;
         this.labourLines = labourLines;
         this.machinery = machinery;
@@ -74,6 +76,7 @@ public class DprResponses {
         this.suppliers = suppliers;
         this.boqItems = boqItems;
         this.sites = sites;
+        this.units = units;
     }
 
     public DprResponse toResponse(DailyProgressReport report) {
@@ -82,6 +85,10 @@ public class DprResponses {
                 .map(DprWorkItem::getBoqItemId)
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toSet()));
+
+        Set<UUID> unitIds = lines.stream().map(DprWorkItem::getUnitId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<UUID, String> unitCodes = unitIds.isEmpty() ? Map.of() : units.codesByIds(unitIds);
 
         boolean frozen = report.getWorkflowStatus() != DailyProgressReport.Workflow.DRAFT
                 && report.getWorkflowStatus() != DailyProgressReport.Workflow.REJECTED;
@@ -97,6 +104,7 @@ public class DprResponses {
                 report.isSiteOperational(), report.getNonOperationalCause(),
                 report.getNonOperationalNote(),
                 report.getWeather(), report.getTemperatureC(), report.getWorkingHoursLost(),
+                report.getNoMaterialReceived(),
                 report.getLabourPresentCount(), report.getOutsourcedHeadCount(),
                 report.getOutsourcedManHours(), menOnSite(report),
                 report.getLabourRegularHours(),
@@ -121,7 +129,7 @@ public class DprResponses {
                         || report.getWorkflowStatus() == DailyProgressReport.Workflow.APPROVED
                         ? posted : null,
                 report.getVersion(),
-                lines.stream().map(line -> toWorkItem(line, named)).toList(),
+                lines.stream().map(line -> toWorkItem(line, named, unitCodes)).toList(),
                 labourFor(report.getId()),
                 machinery.findByDprId(report.getId()).stream().map(DprResponses::toMachinery).toList(),
                 photosFor(report.getId()));
@@ -158,12 +166,14 @@ public class DprResponses {
     }
 
     private static WorkItemResponse toWorkItem(DprWorkItem line,
-                                               Map<UUID, BoqLookup.BoqItemInfo> named) {
+                                               Map<UUID, BoqLookup.BoqItemInfo> named,
+                                               Map<UUID, String> unitCodes) {
         BoqLookup.BoqItemInfo item = line.getBoqItemId() == null
                 ? null : named.get(line.getBoqItemId());
         return new WorkItemResponse(line.getId(), line.getBoqItemId(),
                 item == null ? null : item.itemNumber(), line.getActivity(),
-                line.getWorkLocation(), line.getQuantity(), line.getUnitId(), line.getRemarks(),
+                line.getWorkLocation(), line.getQuantity(), line.getUnitId(),
+                line.getUnitId() == null ? null : unitCodes.get(line.getUnitId()), line.getRemarks(),
                 line.getSortOrder(), line.isMeasured());
     }
 

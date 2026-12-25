@@ -207,7 +207,7 @@ export function OutsourcedLabourCard({ siteId, date, locked, onSaved }: DaySecti
   return (
     <Card
       title="External labour"
-      hint="Men on site today from outside the muster roll, counted by trade. Hours are per man and optional. No muster roll, no wages — their supplier bills for the work."
+      hint="Men on site today from outside the muster roll, counted by type of worker. Hours are per man and optional. No muster roll, no wages — their supplier bills for the work."
       right={
         <Stack direction="row" spacing={1}>
           <Chip size="small" label={`${total} on site`} />
@@ -224,7 +224,7 @@ export function OutsourcedLabourCard({ siteId, date, locked, onSaved }: DaySecti
             <TextField
               select
               size="small"
-              label="Trade"
+              label="Type of worker"
               disabled={readOnly}
               value={row.skillCategoryId}
               onChange={(event) =>
@@ -315,7 +315,7 @@ export function OutsourcedLabourCard({ siteId, date, locked, onSaved }: DaySecti
               inputProps={{ min: 0, max: 24, step: 0.5 }}
             />
             <IconButton
-              aria-label="Remove trade"
+              aria-label="Remove type of worker"
               disabled={readOnly}
               onClick={() => setRows((current) => current.filter((c) => c.key !== row.key))}
             >
@@ -391,7 +391,7 @@ export function OutsourcedLabourCard({ siteId, date, locked, onSaved }: DaySecti
       {!readOnly && (
         <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
           <Button startIcon={<AddIcon />} onClick={() => setRows((c) => [...c, emptyCount()])}>
-            Add a trade
+            Add another type
           </Button>
           <Button variant="outlined" onClick={submit} disabled={save.isPending}>
             Save counts

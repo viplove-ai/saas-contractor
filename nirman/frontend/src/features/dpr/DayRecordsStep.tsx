@@ -10,6 +10,8 @@ import {
   IconButton,
   Paper,
   Stack,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
   useMediaQuery,
   useTheme,
@@ -39,17 +41,50 @@ interface StepProps {
  * the same row. Adding one opens the full delivery form, challan and two photographs included:
  * a quick line on the report is how deliveries used to get typed from memory in the
  * evening.</p>
+ *
+ * <p>It opens on a question, because an empty list says the same thing whether the gate was
+ * quiet or nobody looked. A delivery on file answers it: with one there, "nothing came" is not
+ * offered.</p>
  */
-export function MaterialReceivedStep({ siteId, date, canAdd }: StepProps) {
+export function MaterialReceivedStep({
+  siteId,
+  date,
+  canAdd,
+  noMaterial,
+  canAnswer,
+  onAnswer,
+}: StepProps & {
+  /** True: nothing came. False: something did. Undefined: not answered yet. */
+  noMaterial: boolean | undefined;
+  canAnswer: boolean;
+  onAnswer: (noMaterial: boolean) => void;
+}) {
   const receipts = useDayReceipts(siteId, date);
   const [adding, setAdding] = useState(false);
+  const onFile = (receipts.data?.content ?? []).some((receipt) => receipt.workflowStatus !== 'CANCELLED');
+  const answer = onFile ? false : noMaterial;
 
   return (
     <Stack spacing={1.5}>
+      <ToggleButtonGroup
+        exclusive
+        aria-label="Was material received today?"
+        value={answer === undefined ? null : answer ? 'none' : 'received'}
+        onChange={(_event, next: 'none' | 'received' | null) => next && onAnswer(next === 'none')}
+        disabled={!canAnswer}
+        sx={{ flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'stretch' }}
+      >
+        <ToggleButton value="none" disabled={!canAnswer || onFile} sx={{ minHeight: 48, px: 2 }}>
+          No material received today
+        </ToggleButton>
+        <ToggleButton value="received" sx={{ minHeight: 48, px: 2 }}>
+          Yes, material received
+        </ToggleButton>
+      </ToggleButtonGroup>
       {receipts.isLoading && <CircularProgress size={24} />}
       {receipts.isError && <Alert severity="error">{apiErrorDetail(receipts.error)}</Alert>}
-      {receipts.data?.content.length === 0 && (
-        <Typography color="text.secondary">Nothing received today yet.</Typography>
+      {receipts.data && !onFile && answer === false && (
+        <Typography color="text.secondary">No material added yet.</Typography>
       )}
       {(receipts.data?.content ?? []).map((receipt) => (
         <RecordCard
@@ -64,14 +99,15 @@ export function MaterialReceivedStep({ siteId, date, canAdd }: StepProps) {
           ]}
         />
       ))}
-      {canAdd && (
+      {/* A reader who cannot change the answer may still book a late lorry. */}
+      {canAdd && (answer === false || !canAnswer) && (
         <Box>
           <Button startIcon={<AddIcon />} variant="outlined" onClick={() => setAdding(true)} sx={{ minHeight: 48 }}>
-            Add delivery
+            Add material
           </Button>
         </Box>
       )}
-      <FormDialog title="Add delivery" open={adding} onClose={() => setAdding(false)}>
+      <FormDialog title="Add material" open={adding} onClose={() => setAdding(false)}>
         <ReceiveMaterialPage embed={{ siteId, date, onDone: () => setAdding(false) }} />
       </FormDialog>
     </Stack>

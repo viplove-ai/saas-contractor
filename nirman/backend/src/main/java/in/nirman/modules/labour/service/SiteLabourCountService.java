@@ -271,7 +271,7 @@ public class SiteLabourCountService {
             skillCategories.findById(line.skillCategoryId())
                     .filter(category -> category.getOrgId().equals(orgId))
                     .orElseThrow(() -> new BusinessException("labour.skill-unknown",
-                            "That trade does not exist."));
+                            "That type of worker does not exist."));
             if (line.labourSupplierId() != null) {
                 requireKnownSupplier(line.labourSupplierId());
             }
@@ -286,7 +286,7 @@ public class SiteLabourCountService {
         List<Key> keys = lines.stream().map(Key::of).toList();
         if (keys.size() != Set.copyOf(keys).size()) {
             throw new BusinessException("labour.counts-duplicate-trade",
-                    "The same trade and supplier appear twice. Enter one line each and "
+                    "The same type of worker and supplier appear twice. Enter one line each and "
                             + "add the men together.");
         }
     }

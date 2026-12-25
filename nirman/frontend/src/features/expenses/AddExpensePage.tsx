@@ -27,18 +27,12 @@ import {
   useExpenseCategories,
   useExpenses,
   useMyFloat,
-  useNameExpenseCategory,
   useReviseExpense,
   useSites,
   useSubmitExpense,
   useUpdateExpense,
 } from './api';
-import {
-  CATEGORY_OTHER,
-  type DuplicateCandidate,
-  type Expense,
-  type ExpenseWorkflow,
-} from './types';
+import type { DuplicateCandidate, Expense, ExpenseWorkflow } from './types';
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -47,9 +41,8 @@ function today(): string {
 /**
  * Booking a site expense.
  *
- * <p>Three things shape it. The amount is entered before tax with the rate beside it, never
- * as a total, because that is how it appears on the bill and deriving one from the others is
- * what stops them disagreeing. The duplicate warning shows what the entry collided with
+ * <p>Three things shape it. The amount is one box, the total on the bill: the site is not
+ * asked to take the tax apart. The duplicate warning shows what the entry collided with
  * rather than just refusing — only the person entering it can tell a second delivery from a
  * double entry, and they can only do that if they see the candidate. And booking is separate
  * from sending: an expense sits as a draft until somebody submits it, so a wrong figure
@@ -59,12 +52,10 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
   const { hasPermission } = useAuth();
   const [expenseDate, setExpenseDate] = useState(embed?.date ?? today());
   const [categoryId, setCategoryId] = useState('');
-  /** What he called it, when the taxonomy has no head for what the money went on. */
-  const [otherName, setOtherName] = useState('');
-  const [namingError, setNamingError] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [billNumber, setBillNumber] = useState('');
-  const [amountBeforeTax, setAmountBeforeTax] = useState('');
+  const [amount, setAmount] = useState('');
+  /** Always 0 on a new bill. Only a bill already booked with its GST apart carries a rate. */
   const [gstPercent, setGstPercent] = useState('0');
   const [noBillReason, setNoBillReason] = useState('');
   /**
@@ -109,7 +100,6 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
   // Inside the daily report the site is the report's, whatever the app has selected.
   const siteId = embed?.siteId ?? selectedSiteId;
   const categories = useExpenseCategories();
-  const nameCategory = useNameExpenseCategory();
   const create = useCreateExpense();
   const change = useUpdateExpense();
   const reopen = useReviseExpense();
@@ -119,18 +109,19 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
   const mine = useExpenses(embed ? undefined : siteId || undefined, '' as ExpenseWorkflow | '');
 
   const canSubmit = hasPermission('expense:create');
-  const canNameHead = hasPermission('masterdata:provisional:head');
 
   const total = useMemo(() => {
-    const base = Number(amountBeforeTax);
+    const base = Number(amount);
     const rate = Number(gstPercent);
     if (!Number.isFinite(base) || !Number.isFinite(rate)) return 0;
     return base + (base * rate) / 100;
-  }, [amountBeforeTax, gstPercent]);
+  }, [amount, gstPercent]);
 
-  /** A kind is named either by picking one or by typing one. Both count. */
-  const kindNamed =
-    categoryId === CATEGORY_OTHER ? otherName.trim().length > 0 : Boolean(categoryId);
+  /**
+   * A bill booked while the form still asked for the tax. Correcting it keeps its two figures:
+   * folding them into one would drop the GST off a bill that states it.
+   */
+  const carriesGst = (editing?.gstPercent ?? 0) > 0;
 
   /**
    * The deposit, checked here so the server's refusal is the backstop rather than the first
@@ -144,7 +135,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
 
   const complete =
     Boolean(siteId)
-    && kindNamed
+    && Boolean(categoryId)
     && description.trim().length > 0
     && total > 0
     && depositValid;
@@ -154,8 +145,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
     change.isPending ||
     reopen.isPending ||
     attachBill.isPending ||
-    submit.isPending ||
-    nameCategory.isPending;
+    submit.isPending;
 
   /** Correcting something already signed, rather than something nobody has looked at yet. */
   const reopening = editing?.workflowStatus === 'APPROVED';
@@ -168,15 +158,6 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
   const justSent =
     submit.isSuccess && booked?.outcome === 'SENT' && submit.data?.id === booked.expense.id;
 
-  /**
-   * Books the expense, opening a head first if he had to name the kind himself.
-   *
-   * <p>The naming has to happen first and against the server: an expense carries a head id
-   * and there is nowhere to put a phrase instead. That is also why it is the one thing on
-   * this screen that a phone with no signal cannot do — the expense itself queues, a new
-   * head does not, and booking it under the wrong head to save the trip is the mess this
-   * whole answer exists to avoid.</p>
-   */
   const clearDeposit = () => {
     setHasDeposit(false);
     setRefundableAmount('');
@@ -200,10 +181,9 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
     setCandidates(null);
     setExpenseDate(expense.expenseDate);
     setCategoryId(expense.categoryId);
-    setOtherName('');
     setDescription(expense.description);
     setBillNumber(expense.billNumber ?? '');
-    setAmountBeforeTax(String(expense.amountBeforeTax));
+    setAmount(String(expense.amountBeforeTax));
     setGstPercent(String(expense.gstPercent));
     setNoBillReason(expense.noBillReason ?? '');
     setHasDeposit(expense.refundableAmount > 0);
@@ -219,7 +199,8 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
     setRevisionReason('');
     setDescription('');
     setBillNumber('');
-    setAmountBeforeTax('');
+    setAmount('');
+    setGstPercent('0');
     setNoBillReason('');
     clearDeposit();
     setPhoto(null);
@@ -238,24 +219,13 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
   const correct = async () => {
     if (!editing) return;
     setEditError(null);
-    let headId = categoryId;
-    if (categoryId === CATEGORY_OTHER) {
-      try {
-        headId = (await nameCategory.mutateAsync({ name: otherName.trim() })).id;
-      } catch (error) {
-        setNamingError(apiErrorDetail(error));
-        return;
-      }
-      setCategoryId(headId);
-      setOtherName('');
-    }
     const edit = {
       id: editing.id,
       expenseDate,
-      categoryId: headId,
+      categoryId,
       description: description.trim(),
       billNumber: billNumber || undefined,
-      amountBeforeTax: Number(amountBeforeTax),
+      amountBeforeTax: Number(amount),
       gstPercent: Number(gstPercent),
       noBillReason: noBillReason || undefined,
       ...depositFields(),
@@ -292,22 +262,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
     }
   };
 
-  const book = async (force: boolean) => {
-    setNamingError(null);
-    let headId = categoryId;
-    if (categoryId === CATEGORY_OTHER) {
-      try {
-        headId = (await nameCategory.mutateAsync({ name: otherName.trim() })).id;
-      } catch (error) {
-        setNamingError(apiErrorDetail(error));
-        return;
-      }
-      // Now a head like any other, and selected — the next bill of the same kind picks it
-      // off the list rather than naming it a second time.
-      setCategoryId(headId);
-      setOtherName('');
-    }
-
+  const book = (force: boolean) => {
     create.mutate(
       {
         force,
@@ -317,10 +272,10 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
           id: expenseId,
           siteId,
           expenseDate,
-          categoryId: headId,
+          categoryId,
           description: description.trim(),
           billNumber: billNumber || undefined,
-          amountBeforeTax: Number(amountBeforeTax),
+          amountBeforeTax: Number(amount),
           gstPercent: Number(gstPercent),
           noBillReason: noBillReason || undefined,
           ...depositFields(),
@@ -331,7 +286,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
         onSuccess: (result) => {
           setDescription('');
           setBillNumber('');
-          setAmountBeforeTax('');
+          setAmount('');
           setNoBillReason('');
           clearDeposit();
           setOverrideReason('');
@@ -449,22 +404,11 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
                 {category.name}
               </MenuItem>
             ))}
-            {/*
-              Last, and only for somebody allowed to name a head. The starting taxonomy is
-              the CPWD one and no site's spending fits it entirely — without this answer the
-              bill goes under whichever head is least wrong, and the office reads a
-              "Miscellaneous" figure it cannot break down.
-            */}
-            {canNameHead && <MenuItem value={CATEGORY_OTHER}>Other…</MenuItem>}
+            {/* An old bill under a head no longer offered keeps it while it is corrected. */}
+            {editing && !categories.data?.some((head) => head.id === editing.categoryId) && (
+              <MenuItem value={editing.categoryId}>{editing.categoryName ?? 'Earlier kind'}</MenuItem>
+            )}
           </TextField>
-          {categoryId === CATEGORY_OTHER && (
-            <TextField
-              label="What kind of expense is it"
-              value={otherName}
-              onChange={(e) => setOtherName(e.target.value)}
-              helperText="A few words the office will recognise — it becomes a head everyone can book to."
-            />
-          )}
         </Stack>
       </Stack>
 
@@ -478,21 +422,23 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField
-          label="Amount before tax"
+          label={carriesGst ? 'Amount before tax' : 'Amount'}
           type="number"
           inputMode="decimal"
-          value={amountBeforeTax}
-          onChange={(e) => setAmountBeforeTax(e.target.value)}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
           sx={{ minWidth: 180 }}
         />
-        <TextField
-          label="GST %"
-          type="number"
-          inputMode="decimal"
-          value={gstPercent}
-          onChange={(e) => setGstPercent(e.target.value)}
-          sx={{ minWidth: 120 }}
-        />
+        {carriesGst && (
+          <TextField
+            label="GST %"
+            type="number"
+            inputMode="decimal"
+            value={gstPercent}
+            onChange={(e) => setGstPercent(e.target.value)}
+            sx={{ minWidth: 120 }}
+          />
+        )}
         <TextField
           label="Bill number"
           value={billNumber}
@@ -511,7 +457,9 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
         />
       )}
 
-      <Typography color="text.secondary">Total with tax: {formatAmount(total)}</Typography>
+      {carriesGst && (
+        <Typography color="text.secondary">Total with tax: {formatAmount(total)}</Typography>
+      )}
 
       {/*
         The part of the bill that is coming back.
@@ -556,7 +504,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
                 helperText={
                   refundableAmount.length > 0 && !depositValid
                     ? `It is part of this bill, so it cannot be more than ${formatAmount(total)}.`
-                    : 'Out of the total above, not on top of it'
+                    : 'Out of the amount above, not on top of it'
                 }
                 sx={{ minWidth: 200 }}
               />
@@ -609,7 +557,7 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
           <Button
             variant="outlined"
             disabled={overrideReason.trim().length === 0 || create.isPending}
-            onClick={() => void book(true)}
+            onClick={() => book(true)}
             sx={{ minHeight: 48, mt: 1 }}
           >
             Book it anyway
@@ -617,12 +565,6 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
         </Alert>
       )}
 
-      {/*
-        Its own line rather than folded into the booking error: the expense has not been
-        saved, and what failed was naming the kind, which is the one part of this form that
-        needs the server.
-      */}
-      {namingError && <Alert severity="error">{namingError}</Alert>}
       {create.isError && !candidates && (
         <Alert severity="error">{apiErrorDetail(create.error)}</Alert>
       )}
@@ -689,11 +631,11 @@ export function AddExpensePage({ embed }: { embed?: EmbedProps | undefined } = {
           <Button
             variant="contained"
             color="secondary"
-            disabled={!complete || create.isPending || nameCategory.isPending}
-            onClick={() => void book(false)}
+            disabled={!complete || create.isPending}
+            onClick={() => book(false)}
             sx={{ minHeight: 48 }}
           >
-            {create.isPending || nameCategory.isPending ? 'Saving…' : 'Save as draft'}
+            {create.isPending ? 'Saving…' : 'Save as draft'}
           </Button>
         )}
       </Stack>

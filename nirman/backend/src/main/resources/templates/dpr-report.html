@@ -84,6 +84,12 @@
          th:text="${dpr.nonOperationalNote()}">note</div>
 </div>
 
+<!--
+  Asked for until V67 and not since. Printed only on a report that carries one of them, so a
+  report signed with its weather on it still reads as it was signed.
+-->
+<div th:if="${dpr.weather() != null or dpr.temperatureC() != null
+        or (dpr.workingHoursLost() != null and dpr.workingHoursLost().signum() > 0)}">
 <h2>Conditions</h2>
 <table>
     <tr>
@@ -95,6 +101,7 @@
         <td th:text="${dpr.workingHoursLost()}">0</td>
     </tr>
 </table>
+</div>
 
 <!--
   Work done and plant, printed only for a day the site worked. On a lost day these are two
@@ -123,7 +130,14 @@
           work that measures against no contract line, and printing 0.00 beside it reads as a
           claim of nothing done.
         -->
-        <td class="num" th:text="${line.measured()} ? ${line.quantity()} : '—'">—</td>
+        <!--
+          Ad hoc work prints its quantity with its own unit. It claims nothing, and the dash in
+          the BOQ column beside it is what says so.
+        -->
+        <td class="num" th:text="${line.measured()} ? ${line.quantity()} :
+                (${line.boqItemId() == null and line.quantity() != null and line.quantity().signum() != 0}
+                 ? ${line.quantity().stripTrailingZeros().toPlainString()} + ' ' + (${line.unitCode()} ?: '')
+                 : '—')">—</td>
         <td th:text="${line.remarks()} ?: '—'">—</td>
     </tr>
 </table>
@@ -134,7 +148,7 @@
 <h2>Labour on site</h2>
 <table th:if="${!dpr.labour().isEmpty()}">
     <tr>
-        <th>Trade</th>
+        <th>Worker type</th>
         <!--
           Where the men came from. "Direct" is our own muster roll; "External" is a gang
           counted at the gate, whose hours carry no wage. The two kinds print as one list
@@ -264,6 +278,7 @@
         <td class="num total" th:text="${material.consumedValue()}">0</td>
     </tr>
 </table>
+<p th:if="${saidNoMaterial}">No material received today.</p>
 <p class="empty" th:if="${material == null or material.materials().isEmpty()}">
     No material moved in or out of this site's stores on this day.
 </p>

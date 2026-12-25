@@ -18,6 +18,9 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, UUID
 
     Optional<GoodsReceipt> findByIdAndOrgId(UUID id, UUID orgId);
 
+    boolean existsByOrgIdAndSiteIdAndReceiptDateAndWorkflowStatusNot(
+            UUID orgId, UUID siteId, LocalDate receiptDate, DocumentWorkflow status);
+
     /**
      * The duplicate-delivery check. Mirrors {@code uq_grn_vendor_invoice}: comparison is
      * case- and whitespace-insensitive, cancelled receipts are ignored, and the placeholder

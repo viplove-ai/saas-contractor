@@ -39,6 +39,7 @@ import {
 } from '../attendance/MarkAttendancePage';
 import { useAuth } from '../auth/AuthContext';
 import { usePickItems, useWorkDay } from '../worklog/api';
+import type { WorkLog } from '../worklog/types';
 import { WorkDoneStep, type Measuring } from '../worklog/WorkDoneStep';
 import {
   useAttachDprPhoto,
@@ -65,7 +66,6 @@ import type {
   MaterialLine,
   NonOperationalCause,
   RateBasis,
-  Weather,
   WorkItemInput,
 } from './types';
 
@@ -100,7 +100,7 @@ function noAnswer(error: unknown): boolean {
 const LABOUR_COLUMNS: RecordColumn<LabourLine>[] = [
   {
     key: 'trade',
-    header: 'Trade',
+    header: 'Worker type',
     card: 'title',
     cell: (line) => line.skillCategoryName ?? 'Unspecified',
   },
@@ -145,16 +145,6 @@ const MATERIAL_COLUMNS: RecordColumn<MaterialLine>[] = [
   },
 ];
 
-// Exactly the values the server's enum holds. Offering a Fog the server has never heard of
-// buys the supervisor a refused save at the end of a day's typing.
-const WEATHER: { value: Weather; label: string }[] = [
-  { value: 'CLEAR', label: 'Clear' },
-  { value: 'CLOUDY', label: 'Cloudy' },
-  { value: 'RAIN', label: 'Rain' },
-  { value: 'HEAVY_RAIN', label: 'Heavy rain' },
-  { value: 'EXTREME_HEAT', label: 'Extreme heat' },
-];
-
 /**
  * What the screen is doing about a report that already covers the day.
  *
@@ -167,6 +157,26 @@ type DraftChoice = 'UNDECIDED' | 'RESUMED' | 'FRESH';
 
 interface WorkLine extends WorkItemInput {
   key: string;
+}
+
+/**
+ * Whether a line on the report is the one for this log: by contract item, or by its words on
+ * ad hoc work, which has no item. The server holds one log per item, and one per description.
+ */
+function isLineFor(log: WorkLog, line: WorkItemInput): boolean {
+  return log.boqItemId
+    ? line.boqItemId === log.boqItemId
+    : !line.boqItemId && line.activity === log.description;
+}
+
+/** The report line a log starts as. Only ad hoc work names a unit: an item has its own. */
+function lineFrom(log: WorkLog): WorkItemInput {
+  return {
+    boqItemId: log.boqItemId ?? undefined,
+    activity: log.description,
+    workLocation: log.workLocation ?? '',
+    unitId: log.boqItemId ? undefined : (log.unitId ?? undefined),
+  };
 }
 
 interface MachineryLine extends MachineryInput {
@@ -257,9 +267,8 @@ export function DprWizardPage() {
   const [siteOperational, setSiteOperational] = useState(true);
   const [cause, setCause] = useState<NonOperationalCause | ''>('');
   const [causeNote, setCauseNote] = useState('');
-  const [weather, setWeather] = useState<Weather | ''>('');
-  const [temperatureC, setTemperatureC] = useState('');
-  const [workingHoursLost, setWorkingHoursLost] = useState('');
+  /** The first step's answer; undefined until somebody gives one. */
+  const [noMaterial, setNoMaterial] = useState<boolean | undefined>();
   const [instructionsReceived, setInstructions] = useState('');
   const [nextDayPlan, setNextDayPlan] = useState('');
   const [workLines, setWorkLines] = useState<WorkLine[]>([]);
@@ -334,9 +343,7 @@ export function DprWizardPage() {
     setSiteOperational(true);
     setCause('');
     setCauseNote('');
-    setWeather('');
-    setTemperatureC('');
-    setWorkingHoursLost('');
+    setNoMaterial(undefined);
     setInstructions('');
     setNextDayPlan('');
     setWorkLines([]);
@@ -350,11 +357,7 @@ export function DprWizardPage() {
     setSiteOperational(report.siteOperational);
     setCause(report.nonOperationalCause ?? '');
     setCauseNote(report.nonOperationalNote ?? '');
-    setWeather(report.weather ?? '');
-    setTemperatureC(report.temperatureC == null ? '' : String(report.temperatureC));
-    setWorkingHoursLost(
-      report.workingHoursLost == null ? '' : String(report.workingHoursLost),
-    );
+    setNoMaterial(report.noMaterialReceived ?? undefined);
     setInstructions(report.instructionsReceived ?? '');
     setNextDayPlan(report.nextDayPlan ?? '');
     setWorkLines(
@@ -364,6 +367,7 @@ export function DprWizardPage() {
             activity: item.activity,
             workLocation: item.workLocation ?? '',
             quantity: item.quantity,
+            unitId: item.unitId,
             remarks: item.remarks,
           })),
     );
@@ -536,19 +540,16 @@ export function DprWizardPage() {
   function engineerLines(): WorkLine[] {
     const logs = siteOperational ? (workDay.data?.logs ?? []) : [];
     const fromLogs = logs.map((log): WorkLine => {
-      const own = workLines.find((line) => line.boqItemId === log.boqItemId);
+      const own = workLines.find((line) => isLineFor(log, line));
       return own ?? {
         key: `log:${log.id}`,
-        boqItemId: log.boqItemId,
-        activity: log.description,
-        workLocation: log.workLocation ?? '',
+        ...lineFrom(log),
         quantity: log.reportedQuantity ?? undefined,
       };
     });
-    const logged = new Set(logs.map((log) => log.boqItemId));
     return [
       ...fromLogs,
-      ...workLines.filter((line) => !line.boqItemId || !logged.has(line.boqItemId)),
+      ...workLines.filter((line) => !logs.some((log) => isLineFor(log, line))),
     ];
   }
 
@@ -559,22 +560,20 @@ export function DprWizardPage() {
   const measuring: Measuring | undefined = canVerify
     ? {
         valueFor: (log) => {
-          const line = engineerLines().find((candidate) => candidate.boqItemId === log.boqItemId);
+          const line = engineerLines().find((candidate) => isLineFor(log, candidate));
           return line?.quantity == null || Number.isNaN(line.quantity) ? '' : String(line.quantity);
         },
         onChange: (log, value) =>
           setWorkLines((lines) =>
-            lines.some((line) => line.boqItemId === log.boqItemId)
+            lines.some((line) => isLineFor(log, line))
               ? lines.map((line) =>
-                  line.boqItemId === log.boqItemId ? { ...line, quantity: parseQuantity(value) } : line,
+                  isLineFor(log, line) ? { ...line, quantity: parseQuantity(value) } : line,
                 )
               : [
                   ...lines,
                   {
                     key: crypto.randomUUID(),
-                    boqItemId: log.boqItemId,
-                    activity: log.description,
-                    workLocation: log.workLocation ?? '',
+                    ...lineFrom(log),
                     quantity: parseQuantity(value),
                   },
                 ],
@@ -583,7 +582,7 @@ export function DprWizardPage() {
           .filter(
             (line) =>
               line.activity.trim().length > 0
-              && !(workDay.data?.logs ?? []).some((log) => log.boqItemId === line.boqItemId),
+              && !(workDay.data?.logs ?? []).some((log) => isLineFor(log, line)),
           )
           .map((line) => ({
             key: line.key,
@@ -605,13 +604,17 @@ export function DprWizardPage() {
    * says the site was shut has nothing to say about their hours.</p>
    */
   function conditions(): DprConditions {
+    // No longer asked for. A report that already carries them sends them back as they were,
+    // because leaving them out is how the server is told to clear them.
+    const earlier = draftChoice === 'FRESH' ? undefined : saved;
     return {
       siteOperational,
       nonOperationalCause: siteOperational ? undefined : (cause || undefined),
       nonOperationalNote: siteOperational ? undefined : (causeNote || undefined),
-      weather: weather || undefined,
-      temperatureC: temperatureC ? Number(temperatureC) : undefined,
-      workingHoursLost: workingHoursLost ? Number(workingHoursLost) : undefined,
+      weather: earlier?.weather,
+      temperatureC: earlier?.temperatureC,
+      workingHoursLost: earlier?.workingHoursLost || undefined,
+      noMaterialReceived: noMaterial,
       machinery: siteOperational ? filledMachinery() : [],
     };
   }
@@ -645,6 +648,7 @@ export function DprWizardPage() {
         quantity: line.quantity === undefined || Number.isNaN(line.quantity)
           ? undefined
           : line.quantity,
+        unitId: line.unitId || undefined,
         remarks: line.remarks || undefined,
       }));
   }
@@ -685,7 +689,8 @@ export function DprWizardPage() {
   function typedAnything() {
     return (
       !siteOperational ||
-      Boolean(weather || temperatureC || workingHoursLost || instructionsReceived || nextDayPlan) ||
+      noMaterial !== undefined ||
+      Boolean(instructionsReceived || nextDayPlan) ||
       filledMachinery().length > 0 ||
       filledWorkItems().length > 0
     );
@@ -1259,6 +1264,9 @@ export function DprWizardPage() {
           siteId={siteId}
           date={reportDate}
           canAdd={!closed && hasPermission('inventory:receive')}
+          noMaterial={noMaterial}
+          canAnswer={conditionsWritable}
+          onAnswer={setNoMaterial}
         />
       )}
 
@@ -1290,57 +1298,6 @@ export function DprWizardPage() {
           onCauseChange={setCause}
           onNoteChange={setCauseNote}
         />
-
-        {/*
-          The conditions the day was worked in, and they are the supervisor's — he was
-          standing in them. Beside the operational question rather than three steps away,
-          because "rain" and "the site did not work, because of the weather" are one answer
-          given twice and they belong on one screen where they can be seen to agree.
-        */}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <TextField
-            select
-            label="Weather"
-            value={weather}
-            onChange={(e) => setWeather(e.target.value as Weather)}
-            disabled={!conditionsWritable}
-            sx={{ minWidth: 160 }}
-          >
-            {WEATHER.map((option) => (
-              <MenuItem key={option.value} value={option.value}>
-                {option.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          {/*
-            The two numbers share a row on the handset instead of taking a line each. Both
-            hold three characters, so a column of them is mostly empty screen between the
-            weather and the entry cards — and they are read together anyway: hot, and two
-            hours off the brickwork.
-
-            Hours lost is the operationally useful half of a weather note: "rain" is
-            weather, "an hour and a half off the brickwork" is a delay somebody can price.
-          */}
-          <Stack direction="row" spacing={2}>
-            <TextField
-              label="Temperature (°C)"
-              type="number"
-              value={temperatureC}
-              onChange={(e) => setTemperatureC(e.target.value)}
-              disabled={!conditionsWritable}
-              sx={{ flex: 1, maxWidth: { sm: 160 } }}
-            />
-            <TextField
-              label="Working hours lost"
-              type="number"
-              value={workingHoursLost}
-              onChange={(e) => setWorkingHoursLost(e.target.value)}
-              disabled={!conditionsWritable}
-              sx={{ flex: 1, maxWidth: { sm: 180 } }}
-            />
-          </Stack>
-        </Stack>
-
 
           {/*
             Who stood on the site, marked here rather than on another screen. The marks are

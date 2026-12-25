@@ -1,5 +1,10 @@
 # Daily report in five steps — design
 
+> **Changed 2026-12-25 (V67).** Material received opens on "No material received today / Yes,
+> material received"; weather, temperature and hours lost are no longer asked for; an expense is one
+> Amount with no GST and no "Other…" head; work can be ad hoc as well as a contract item. See the
+> V67 note in `CLAUDE.md`. What follows is the design as first agreed.
+
 Branch: `ui-flow-redesign`. Status: **agreed 2026-12-13.** Builds on `docs/11-record-work-by-item.md`
 (the item-first work step, V66 `worklog` module), which stays as it is.
 

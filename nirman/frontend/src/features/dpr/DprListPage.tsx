@@ -469,6 +469,7 @@ function ReportPanel({
             {described.map((item) => (
               <Typography key={item.id} variant="body2">
                 {item.activity}
+                {item.quantity ? ` · ${formatQuantity(item.quantity, item.unitCode)}` : ''}
                 {item.workLocation && ` — ${item.workLocation}`}
               </Typography>
             ))}

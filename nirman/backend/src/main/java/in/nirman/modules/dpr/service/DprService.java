@@ -244,6 +244,7 @@ public class DprService {
                 request.nonOperationalNote());
         report.recordConditions(request.weather(), request.temperatureC(),
                 request.workingHoursLost());
+        report.recordMaterialAnswer(request.noMaterialReceived());
         report.recordNarrative(request.workSummary(), request.delays(),
                 request.safetyObservations(), request.qualityObservations(),
                 request.instructionsReceived(), request.managementAttention(),
@@ -318,6 +319,7 @@ public class DprService {
                     request.nonOperationalNote());
             report.recordConditions(request.weather(), request.temperatureC(),
                     request.workingHoursLost());
+            report.recordMaterialAnswer(request.noMaterialReceived());
             // Plant is the supervisor's, beside the weather rather than beside the claim. A
             // mixer that ran six hours and stood for two is something he watched happen; it
             // measures against no contract line and nothing is billed off it.
@@ -713,6 +715,10 @@ public class DprService {
                 labour.cost(), rollup.material().receivedValue(), rollup.material().consumedValue(),
                 rollup.expense().costIncurred());
 
+        if (prefill.deliveryBooked(report.getSiteId(), report.getReportDate())) {
+            report.materialArrived();
+        }
+
         // The labour table is rebuilt rather than merged: it is a snapshot of the muster, and
         // a trade that left the site has to leave the table with it.
         labourLines.deleteByDprId(report.getId());
@@ -926,6 +932,7 @@ public class DprService {
         if (request.siteOperational() == null && request.nonOperationalCause() == null
                 && isBlank(request.nonOperationalNote()) && request.weather() == null
                 && request.temperatureC() == null && request.workingHoursLost() == null
+                && request.noMaterialReceived() == null
                 && (request.machinery() == null || request.machinery().isEmpty())) {
             return;
         }

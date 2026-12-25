@@ -156,6 +156,8 @@ public class DprPdfService {
         if (printing.contains(Section.MATERIAL)) {
             context.setVariable("material",
                     inventory.day(report.getSiteId(), report.getReportDate()));
+            context.setVariable("saidNoMaterial", Boolean.TRUE.equals(dto.noMaterialReceived())
+                    && !inventory.deliveryBooked(report.getSiteId(), report.getReportDate()));
             context.setVariable("materialTakenAt",
                     STAMP.format(Instant.now().atZone(ZoneId.systemDefault())));
         }

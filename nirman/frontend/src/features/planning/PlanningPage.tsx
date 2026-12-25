@@ -481,7 +481,7 @@ const cashColumns: RecordColumn<CashView>[] = [
 
 const labourColumns: RecordColumn<LabourView>[] = [
   { key: 'month', header: 'Month', cell: (row) => row.month },
-  { key: 'skillCode', header: 'Trade', cell: (row) => row.skillCode },
+  { key: 'skillCode', header: 'Worker type', cell: (row) => row.skillCode },
   { key: 'headCount', header: 'Head count', align: 'right', cell: (row) => row.headCount },
   { key: 'manDays', header: 'Man-days', align: 'right', cell: (row) => row.manDays },
   {

@@ -234,7 +234,7 @@ test.describe('offline then online', () => {
     await page.getByLabel('What kind').click();
     await page.getByRole('option', { name: 'Site Expenses' }).click();
     await page.getByLabel('What was it for').fill('Cartage for cement');
-    await page.getByLabel('Amount before tax').fill('3400');
+    await page.getByLabel('Amount', { exact: true }).fill('3400');
     await page.getByRole('button', { name: 'Save as draft' }).click();
 
     await expect(page.getByText(/saved on this phone/)).toBeVisible();

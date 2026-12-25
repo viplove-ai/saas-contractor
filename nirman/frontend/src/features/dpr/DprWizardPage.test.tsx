@@ -332,8 +332,8 @@ describe('DprWizardPage', () => {
     const user = userEvent.setup({ delay: null });
     renderPage();
     await ready();
-    expect(await screen.findByText('Nothing received today yet.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add delivery' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Yes, material received' }));
+    expect(screen.getByRole('button', { name: 'Add material' })).toBeInTheDocument();
     await openStep(user, 'Expenses');
     expect(await screen.findByText('No expenses today yet.')).toBeInTheDocument();
   });
@@ -368,12 +368,13 @@ describe('DprWizardPage', () => {
     await ready();
     await openStep(user, 'Did the site work?');
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '31');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());
     expect(put.mock.calls[0]![0]).toBe('/dprs/dpr-1');
-    expect(put.mock.calls[0]![1]).toMatchObject({ version: 1, temperatureC: 31 });
+    expect(put.mock.calls[0]![1]).toMatchObject({ version: 1, noMaterialReceived: true });
   });
 
   /*
@@ -398,14 +399,15 @@ describe('DprWizardPage', () => {
     await ready();
     await openStep(user, 'Did the site work?');
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '29');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
 
     const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     try {
       fireEvent(document, new Event('visibilitychange'));
       await waitFor(() => expect(put).toHaveBeenCalledOnce());
-      expect(put.mock.calls[0]![1]).toMatchObject({ temperatureC: 29, version: 1 });
+      expect(put.mock.calls[0]![1]).toMatchObject({ noMaterialReceived: true, version: 1 });
     } finally {
       if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
       else delete (document as { visibilityState?: unknown }).visibilityState;
@@ -422,7 +424,8 @@ describe('DprWizardPage', () => {
     window.dispatchEvent(settled);
     expect(settled.defaultPrevented).toBe(false);
 
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '28');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
     const closing = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(closing);
     expect(closing.defaultPrevented).toBe(true);
@@ -434,11 +437,12 @@ describe('DprWizardPage', () => {
     await ready();
     await openStep(user, 'Did the site work?');
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '27');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
     cleanup();
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());
-    expect(put.mock.calls[0]![1]).toMatchObject({ temperatureC: 27 });
+    expect(put.mock.calls[0]![1]).toMatchObject({ noMaterialReceived: true });
   });
 
   it('after a clash with another save, picks up the report again and keeps what he typed', async () => {
@@ -447,7 +451,8 @@ describe('DprWizardPage', () => {
     await ready();
     await openStep(user, 'Did the site work?');
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '33');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
     put.mockRejectedValueOnce(refusal(409, 'Somebody else changed this report'));
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('Somebody else changed this report');
@@ -465,7 +470,80 @@ describe('DprWizardPage', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
-    expect(put.mock.calls[1]![1]).toMatchObject({ version: 7, temperatureC: 33 });
+    expect(put.mock.calls[1]![1]).toMatchObject({ version: 7, noMaterialReceived: true });
+  });
+
+  it('does not ask for the weather, the temperature or the hours lost', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await ready();
+    await openStep(user, 'Did the site work?');
+    expect(screen.queryByLabelText('Weather')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Temperature/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Working hours lost')).not.toBeInTheDocument();
+  });
+
+  it('keeps the weather already on a report it saves over', async () => {
+    const user = userEvent.setup({ delay: null });
+    mockGets(
+      prefill({ reportExists: true, existingDprId: 'dpr-existing' }),
+      existingDraft('DRAFT', { weather: 'RAIN', temperatureC: 24, workingHoursLost: 2 }),
+    );
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /Carry on|Continue|Resume/ }));
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
+    await openStep(user, 'Expenses');
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    expect(put.mock.calls[0]![1]).toMatchObject({
+      noMaterialReceived: true,
+      weather: 'RAIN',
+      temperatureC: 24,
+      workingHoursLost: 2,
+    });
+  });
+
+  it('puts ad hoc work on the engineer’s report in its own words and unit', async () => {
+    const user = userEvent.setup({ delay: null });
+    permissions = ENGINEER;
+    workDay = {
+      ...emptyWorkDay(),
+      logs: [
+        brickworkLog({
+          boqItemId: null,
+          itemNumber: null,
+          description: 'Site clearance',
+          unitId: 'u-sqm',
+          unitCode: 'SQM',
+          reportedQuantity: 40,
+        }),
+      ],
+    };
+    mockGets(
+      prefill({ reportExists: true, existingDprId: 'dpr-existing' }),
+      existingDraft('SUBMITTED', {
+        workItems: [
+          { id: 'wi-1', activity: 'Site clearance', quantity: 35, unitId: 'u-sqm', sortOrder: 0, measured: false },
+        ],
+      }),
+    );
+    put.mockResolvedValue({ data: existingDraft('SUBMITTED', { version: 4 }) });
+    renderPage();
+    await screen.findByText(/is waiting on you/);
+    await ready();
+    await openStep(user, 'Work done');
+    // One line, his own saved figure, not a second row under "also on this report".
+    expect(screen.queryByText('ALSO ON THIS REPORT')).not.toBeInTheDocument();
+    const measured = screen.getByRole('spinbutton', { name: 'Measured' });
+    expect(measured).toHaveValue(35);
+    await user.clear(measured);
+    await user.type(measured, '38');
+    await openStep(user, 'Photographs');
+
+    const last = put.mock.calls.at(-1)![1] as { workItems: Record<string, unknown>[] };
+    expect(last.workItems).toHaveLength(1);
+    expect(last.workItems[0]).toMatchObject({ activity: 'Site clearance', quantity: 38, unitId: 'u-sqm' });
+    expect(last.workItems[0]!.boqItemId).toBeUndefined();
   });
 
   it('has no Save draft button on any step', async () => {
@@ -732,7 +810,7 @@ describe('DprWizardPage', () => {
     await openStep(user, 'Work done');
 
     expect(await screen.findByText('Work done today')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add the first item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Choose item from list' })).toBeInTheDocument();
     expect(screen.getByText(/B-003 · material issued/)).toBeInTheDocument();
   });
 
@@ -886,7 +964,8 @@ describe('DprWizardPage', () => {
     );
     await openStep(user, 'Did the site work?');
     put.mockClear();
-    await user.type(screen.getByRole('spinbutton', { name: 'Temperature (°C)' }), '30');
+    await openStep(user, 'Material received');
+    await user.click(screen.getByRole('button', { name: 'No material received today' }));
     await openStep(user, 'Work done');
 
     await waitFor(() => expect(put).toHaveBeenCalledOnce());

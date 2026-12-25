@@ -1,5 +1,6 @@
 package in.nirman.modules.inventory.service;
 
+import in.nirman.modules.inventory.domain.DocumentWorkflow;
 import in.nirman.modules.inventory.domain.GoodsReceipt;
 import in.nirman.modules.inventory.domain.GoodsReceiptItem;
 import in.nirman.modules.inventory.domain.StockBalance;
@@ -102,6 +103,12 @@ public class InventoryLookupService implements InventoryLookup {
                     row.getQtyPerWorkUnit(), material.standardRate()));
         }
         return infos;
+    }
+
+    @Override
+    public boolean deliveryBooked(UUID siteId, LocalDate date) {
+        return goodsReceipts.existsByOrgIdAndSiteIdAndReceiptDateAndWorkflowStatusNot(orgId(),
+                siteId, date, DocumentWorkflow.CANCELLED);
     }
 
     @Override

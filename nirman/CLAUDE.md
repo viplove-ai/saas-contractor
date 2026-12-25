@@ -293,7 +293,7 @@ if the tests pass:
   why beside it, on the **Photographs step**, which is the last of the five and where the
   button lives.
 - **The daily report is five steps, and moving between them is the save.** Material received,
-  Expenses, Did the site work? (the operational question, the weather and the muster, embedded
+  Expenses, Did the site work? (the operational question and the muster, embedded
   through `MarkAttendancePage`'s `MusterHandle`), Work done (items, external labour, plant), and
   Photographs (the day in figures, the photographs, the engineer's two observations, and the one
   button — **Hand over**, or **Sign** on a report handed to the engineer). The same five for both
@@ -314,6 +314,20 @@ if the tests pass:
   offline queue (the muster, bills and deliveries are); with no signal they stay on screen
   until a save gets through. Spec:
   `docs/superpowers/specs/2026-12-13-daily-report-five-steps-design.md`.
+- **The daily report asks less (V67).** Material received opens on a question — *No material
+  received today* or *Yes, material received* (`no_material_received`, null for unanswered) — and
+  the store outranks the answer: any delivery booked for the day, verified or not, clears it
+  (`InventoryLookup.deliveryBooked`). **Weather, temperature and hours lost are no longer asked
+  for**; the columns stay, the PDF prints them only on a report that carries them, and the wizard
+  sends back what a report already had, since leaving them out clears them. **Work is a contract
+  item or ad hoc work**: an ad hoc `work_logs` row has `adhoc_description` (and its own unit) in
+  place of `boq_item_id`, reaches the report as a line with no item, and so can never claim.
+  **A bill is one Amount** with no GST box; a bill already booked with its GST apart keeps both
+  figures while it is corrected. The site can no longer name an expense head: *Other…* is gone
+  and V67 retired (`is_active = false`, never deleted) the ones already named, which stay in the
+  payments register's filter because bills are filed under them.
+- **On screen a trade is a "type of worker"** ("Worker type" in a table heading). Code, error codes
+  and columns still say trade / skill category; do not put "trade" back in front of a user.
 - **A project's gallery is its reports, read the other way round.** The report is where a site
   is photographed — it is refused at handover without one — so every picture of the work was
   already on file, one report at a time, findable only by knowing the day. `GET /dprs/photos`
